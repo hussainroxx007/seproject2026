@@ -1,0 +1,3114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Apex Mobile Hub: GST billing, IMEI-tracked inventory, warranty lookup and repair tracking for a mobile retail store." />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Apex Mobile Hub — Retail POS & Deployment Prototype</title>
+
+  <!-- Inter Font (Gracefully falls back to system-ui offline) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN for Modern SaaS Styling -->
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#eef2ff',
+              100: '#e0e7ff',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* ═══════════════════════════════════════════════════════
+       CORE RESET & OFFLINE-SAFE BASE STYLES
+    ═══════════════════════════════════════════════════════ */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      --bg-workspace: #f8fafc;
+      --surface-card: #ffffff;
+      --border-subtle: #e2e8f0;
+      --navy-900: #0f172a;
+      --navy-800: #1e293b;
+      --primary: #4f46e5;
+      --emerald: #059669;
+      --amber: #d97706;
+      --rose: #e11d48;
+      --text-main: #0f172a;
+      --text-muted: #64748b;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      background-color: var(--bg-workspace);
+      color: var(--text-main);
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+
+    /* Smooth tab panel transitions */
+    .tab-panel {
+      display: none;
+      animation: fadeSlideIn 0.24s ease-out;
+    }
+    .tab-panel.active {
+      display: block;
+    }
+
+    @keyframes fadeSlideIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Architecture node active state */
+    .arch-node {
+      transition: all 0.2s ease;
+    }
+    .arch-node.selected {
+      border-color: #4f46e5;
+      background-color: #f5f7ff;
+      box-shadow: 0 10px 25px -5px rgba(79, 70, 229, 0.14);
+      transform: translateY(-2px);
+    }
+
+    /* Product studio image frame */
+    .product-studio-frame {
+      background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+    }
+
+    /* Subtle custom scrollbar */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* Toast animation */
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(12px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .toast-enter {
+      animation: toastIn 0.22s ease-out forwards;
+    }
+
+    /* Print isolation: only render the dedicated GST Tax Invoice container */
+    #print-invoice-container {
+      display: none;
+    }
+
+    @media print {
+      body {
+        background: #ffffff !important;
+        color: #000000 !important;
+      }
+      #app-shell,
+      #toast-container,
+      .modal-backdrop {
+        display: none !important;
+      }
+      #print-invoice-container {
+        display: block !important;
+        padding: 0;
+        margin: 0;
+        width: 100%;
+      }
+    }
+
+    :focus-visible { outline: 2px solid #4f46e5; outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+    }
+    @media print {
+      @page { size: A4; margin: 12mm; }
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 selection:bg-indigo-100 selection:text-indigo-900">
+
+<!-- Dedicated Print-Only Container (Populated dynamically before window.print()) -->
+<div id="print-invoice-container"></div>
+
+<!-- Toast Notification Stack -->
+<div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+<!-- Main Application Shell -->
+<div id="app-shell" class="min-h-screen flex flex-col">
+
+  <!-- ═══════════════════════════════════════════════════════
+       STICKY EXECUTIVE HEADER
+  ═══════════════════════════════════════════════════════ -->
+  <header class="sticky top-0 z-40 bg-gradient-to-r from-[#0f172a] via-[#162036] to-[#1e293b] text-white border-b border-slate-800 shadow-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+
+        <!-- Brand & Store Metadata -->
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-indigo-600/90 border border-indigo-400/30 flex items-center justify-center shadow-inner shrink-0">
+              <!-- Smartphone / Retail Brand Icon -->
+              <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <rect x="6" y="2" width="12" height="20" rx="2.5" />
+                <path d="M10 18h4" stroke-linecap="round" />
+                <path d="M9 6h6" stroke-linecap="round" opacity="0.6" />
+              </svg>
+            </div>
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h1 class="text-base sm:text-lg font-bold tracking-tight text-white leading-tight">Apex Mobile Hub</h1>
+                <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
+                  Retail POS &amp; Deployment Prototype
+                </span>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap mt-0.5 text-[11px] text-slate-300">
+                <span class="inline-flex items-center gap-1 font-mono bg-slate-800/90 px-2 py-0.5 rounded border border-slate-700 text-slate-200">
+                  GSTIN: 37AABCA4582K1Z5
+                </span>
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 font-medium">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                  Offline LocalStorage
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Global Role-Based Access Control Switcher -->
+        <div class="flex items-center gap-2.5 bg-slate-900/70 border border-slate-700/80 rounded-xl px-3 py-2 self-start lg:self-auto w-full sm:w-auto">
+          <div class="flex items-center gap-1.5 text-slate-300 text-xs font-medium shrink-0">
+            <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            </svg>
+            <span>Role:</span>
+          </div>
+          <select id="global-role-select" onchange="handleRoleChange()" aria-label="Active User Role"
+            class="bg-slate-800 text-white text-xs sm:text-sm font-semibold rounded-lg px-2.5 py-1.5 border border-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer flex-1 sm:flex-initial">
+            <option value="Admin">Administrator (Full Access)</option>
+            <option value="Manager">Store Manager (Stock, POS &amp; Reports)</option>
+            <option value="Sales">Sales Executive (Billing &amp; Warranty)</option>
+            <option value="Technician">Technician (Repairs &amp; Warranty)</option>
+          </select>
+          <span id="role-pill-indicator" class="hidden md:inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
+            Full Access
+          </span>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- 3-Tab Sticky Navigation Bar -->
+    <nav class="bg-white/95 backdrop-blur border-b border-slate-200 text-slate-700">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1.5 overflow-x-auto py-2">
+        <button id="nav-tab-deploy" onclick="switchTab('tab-deploy')"
+          class="nav-tab-btn active shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-indigo-600 text-white shadow-sm">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <rect x="2" y="3" width="20" height="7" rx="1.5" />
+            <rect x="2" y="14" width="20" height="7" rx="1.5" />
+            <path d="M6 6.5h.01M6 17.5h.01" stroke-linecap="round" />
+          </svg>
+          <span>Deployment Architecture &amp; Rollout</span>
+        </button>
+
+        <button id="nav-tab-pos" onclick="switchTab('tab-pos')"
+          class="nav-tab-btn shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-indigo-700 hover:bg-indigo-50">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+            <path d="M8 7h8M8 11h8M8 15h5" stroke-linecap="round" />
+          </svg>
+          <span>Live POS Billing &amp; Inventory</span>
+          <span id="nav-cart-badge" class="hidden ml-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-emerald-600 text-white">0</span>
+        </button>
+
+        <button id="nav-tab-service" onclick="switchTab('tab-service')"
+          class="nav-tab-btn shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-indigo-700 hover:bg-indigo-50">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+          </svg>
+          <span>Service, Warranty &amp; Analytics</span>
+        </button>
+      </div>
+    </nav>
+  </header>
+
+  <!-- Active Role Context Banner (Compact, dynamic across tabs) -->
+  <div class="bg-slate-100/90 border-b border-slate-200">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+      <div class="flex items-center gap-2">
+        <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-indigo-100 text-indigo-700">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="10" />
+            <path d="M12 16v-4M12 8h.01" stroke-linecap="round" />
+          </svg>
+        </span>
+        <span id="global-role-banner-text" class="font-medium text-slate-700"></span>
+      </div>
+      <div class="text-[11px] text-slate-500 font-medium">
+        Storage Key: <code class="font-mono text-slate-700 bg-white px-1.5 py-0.5 rounded border border-slate-200">apex_msms_v3</code>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       MAIN CONTENT WORKSPACE
+  ═══════════════════════════════════════════════════════ -->
+  <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1">
+
+    <!-- ╔═══════════════════════════════════════════════════╗
+         ║ TAB 1: DEPLOYMENT ARCHITECTURE & ROLLOUT          ║
+         ╚═══════════════════════════════════════════════════╝ -->
+    <section id="tab-deploy" class="tab-panel active space-y-6">
+
+      <!-- Hero Banner -->
+      <div class="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0f172a] via-[#1e293b] to-[#312e81] text-white shadow-lg border border-slate-800">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center p-6 sm:p-8">
+          <div class="lg:col-span-7 space-y-4 relative z-10">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-xs font-semibold">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
+              </svg>
+              SRS Production Architecture Blueprint
+            </div>
+            <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
+              Three-Tier Cloud &amp; Counter Deployment Model
+            </h2>
+            <p class="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
+              Engineered for high-throughput Indian mobile retail stores. Combines encrypted TLS browser POS terminals, a Python application backend with strict IMEI validation, and a normalized MySQL database with automated daily backups.
+            </p>
+            <!-- 3 Quick Architecture Metric Pills -->
+            <div class="flex flex-wrap gap-2.5 pt-1">
+              <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs font-semibold text-white backdrop-blur-sm">
+                <svg class="w-3.5 h-3.5 text-indigo-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5" /></svg>
+                3-Tier Web Stack
+              </span>
+              <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs font-semibold text-white backdrop-blur-sm">
+                <svg class="w-3.5 h-3.5 text-emerald-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" /></svg>
+                12 MySQL Tables
+              </span>
+              <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs font-semibold text-white backdrop-blur-sm">
+                <svg class="w-3.5 h-3.5 text-amber-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
+                &lt;3s Search SLA
+              </span>
+            </div>
+          </div>
+
+          <div class="lg:col-span-5">
+            <div class="rounded-xl overflow-hidden border border-white/15 shadow-2xl bg-slate-900 aspect-[16/10]">
+              <img fetchpriority="high" decoding="async"
+                src="https://images.unsplash.com/photo-1556656793-08538906a9f8?w=900&h=500&fit=crop&q=85"
+                alt="Apex Mobile Hub modern retail showroom"
+                class="w-full h-full object-cover"
+                onerror="handleImgError(this, 'Retail Showroom Architecture', true)"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive 3-Node Deployment Diagram -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
+          <div>
+            <h3 class="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <rect x="2" y="3" width="7" height="7" rx="1" />
+                  <rect x="15" y="3" width="7" height="7" rx="1" />
+                  <rect x="8.5" y="14" width="7" height="7" rx="1" />
+                  <path d="M9 6.5h6M12 10v4" />
+                </svg>
+              </span>
+              Interactive Deployment Diagram
+            </h3>
+            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Select any infrastructure node to inspect its hardware profile, security controls, and SRS modules.</p>
+          </div>
+          <span class="text-xs font-medium text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-100 self-start sm:self-auto">
+            Click a node to inspect
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-11 gap-3 items-stretch">
+          <!-- Node 1: Presentation Layer -->
+          <button type="button" onclick="selectArchNode('client', this)"
+            class="arch-node selected lg:col-span-3 text-left p-5 rounded-xl border-2 border-slate-200 bg-slate-50/70 hover:border-indigo-300 focus:outline-none">
+            <div class="flex items-center justify-between mb-3">
+              <span class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <rect x="2" y="3" width="20" height="14" rx="2" />
+                  <path d="M8 21h8M12 17v4" stroke-linecap="round" />
+                </svg>
+              </span>
+              <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">Client Node</span>
+            </div>
+            <h4 class="text-sm font-bold text-slate-900 mb-2">1. Presentation Layer</h4>
+            <ul class="space-y-1.5 text-xs text-slate-600">
+              <li><strong class="text-slate-800">Hardware:</strong> Counter POS PC, Laptop, Tablet</li>
+              <li><strong class="text-slate-800">Runtime:</strong> Chrome / Edge / Firefox</li>
+              <li><strong class="text-slate-800">Frontend:</strong> HTML5, Tailwind CSS, ES6 JS</li>
+              <li><strong class="text-slate-800">Peripherals:</strong> Thermal/A4 GST Printer, Barcode Scanner</li>
+            </ul>
+          </button>
+
+          <!-- Connector 1 -->
+          <div class="lg:col-span-1 flex lg:flex-col items-center justify-center gap-1 py-1 text-center">
+            <span class="text-[10px] font-bold uppercase tracking-wide text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">HTTPS TLS 1.3</span>
+            <svg class="w-5 h-5 text-indigo-400 rotate-90 lg:rotate-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M7 16l-4-4 4-4M17 8l4 4-4 4M3 12h18" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="text-[10px] font-medium text-slate-400">Encrypted JSON</span>
+          </div>
+
+          <!-- Node 2: Application Layer -->
+          <button type="button" onclick="selectArchNode('server', this)"
+            class="arch-node lg:col-span-3 text-left p-5 rounded-xl border-2 border-slate-200 bg-slate-50/70 hover:border-indigo-300 focus:outline-none">
+            <div class="flex items-center justify-between mb-3">
+              <span class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <rect x="2" y="2" width="20" height="8" rx="2" />
+                  <rect x="2" y="14" width="20" height="8" rx="2" />
+                  <path d="M6 6h.01M6 18h.01" stroke-linecap="round" />
+                </svg>
+              </span>
+              <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">Cloud Server</span>
+            </div>
+            <h4 class="text-sm font-bold text-slate-900 mb-2">2. Application Layer</h4>
+            <ul class="space-y-1.5 text-xs text-slate-600">
+              <li><strong class="text-slate-800">Host:</strong> Ubuntu 24.04 LTS Cloud VPS + Nginx</li>
+              <li><strong class="text-slate-800">Backend:</strong> Python (Django / Flask REST)</li>
+              <li><strong class="text-slate-800">Security:</strong> RBAC, bcrypt/Argon2, CSRF/JWT</li>
+              <li><strong class="text-slate-800">Engine:</strong> CGST/SGST, IMEI Locks, Warranty Calc</li>
+            </ul>
+          </button>
+
+          <!-- Connector 2 -->
+          <div class="lg:col-span-1 flex lg:flex-col items-center justify-center gap-1 py-1 text-center">
+            <span class="text-[10px] font-bold uppercase tracking-wide text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">ACID SQL</span>
+            <svg class="w-5 h-5 text-indigo-400 rotate-90 lg:rotate-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M7 16l-4-4 4-4M17 8l4 4-4 4M3 12h18" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="text-[10px] font-medium text-slate-400">Private VPC</span>
+          </div>
+
+          <!-- Node 3: Database Layer -->
+          <button type="button" onclick="selectArchNode('db', this)"
+            class="arch-node lg:col-span-3 text-left p-5 rounded-xl border-2 border-slate-200 bg-slate-50/70 hover:border-indigo-300 focus:outline-none">
+            <div class="flex items-center justify-between mb-3">
+              <span class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <ellipse cx="12" cy="5" rx="9" ry="3" />
+                  <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
+                  <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+                </svg>
+              </span>
+              <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">Database Node</span>
+            </div>
+            <h4 class="text-sm font-bold text-slate-900 mb-2">3. Database Layer</h4>
+            <ul class="space-y-1.5 text-xs text-slate-600">
+              <li><strong class="text-slate-800">RDBMS:</strong> MySQL 8.0 InnoDB Engine</li>
+              <li><strong class="text-slate-800">Core (9):</strong> Product, Category, Supplier, Employee, Customer, Bill, Bill_Details, Payment, Repair_Job</li>
+              <li><strong class="text-slate-800">Support (3):</strong> Device_Unit (IMEI), Purchase, Purchase_Item</li>
+              <li><strong class="text-slate-800">DR Plan:</strong> Automated Daily Encrypted Snapshots</li>
+            </ul>
+          </button>
+        </div>
+
+        <!-- Rich Technical Detail Panel -->
+        <div id="arch-detail-panel" class="mt-5 rounded-xl bg-slate-50 border border-slate-200 border-l-4 border-l-indigo-600 p-4 sm:p-5">
+          <!-- Populated by JS -->
+        </div>
+      </div>
+
+      <!-- 3 Visual Deployment Phase Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden hover:shadow-md transition-shadow">
+          <div class="aspect-[16/9] bg-slate-100 overflow-hidden relative">
+            <img loading="lazy" decoding="async"
+              src="https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=600&h=340&fit=crop&q=80"
+              alt="Phase 1 Server and Database Setup"
+              class="w-full h-full object-cover"
+              onerror="handleImgError(this, 'Phase 1: Server & DB Setup', true)"
+            />
+            <span class="absolute top-3 left-3 px-2.5 py-1 rounded-md text-[11px] font-bold bg-slate-900/85 text-white backdrop-blur-sm">Phase 1</span>
+          </div>
+          <div class="p-4 sm:p-5">
+            <h4 class="text-sm font-bold text-slate-900">Server &amp; Database Provisioning</h4>
+            <p class="text-xs text-slate-500 mt-1.5 leading-relaxed">Provision Ubuntu LTS server, deploy MySQL schema across 12 normalized tables, configure SSL certificates, and enforce strict RBAC permissions.</p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden hover:shadow-md transition-shadow">
+          <div class="aspect-[16/9] bg-slate-100 overflow-hidden relative">
+            <img loading="lazy" decoding="async"
+              src="https://images.unsplash.com/photo-1522071820081-009f0129c71c?w=600&h=340&fit=crop&q=80"
+              alt="Phase 2 Staff Training and Go-Live"
+              class="w-full h-full object-cover"
+              onerror="handleImgError(this, 'Phase 2: Staff Training & Launch', true)"
+            />
+            <span class="absolute top-3 left-3 px-2.5 py-1 rounded-md text-[11px] font-bold bg-indigo-600/90 text-white backdrop-blur-sm">Phase 2</span>
+          </div>
+          <div class="p-4 sm:p-5">
+            <h4 class="text-sm font-bold text-slate-900">Staff Training &amp; Counter Launch</h4>
+            <p class="text-xs text-slate-500 mt-1.5 leading-relaxed">Execute 12 SRS acceptance tests, onboard Sales Executives and Technicians on POS &amp; repair workflows, and cut over from manual registers.</p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden hover:shadow-md transition-shadow">
+          <div class="aspect-[16/9] bg-slate-100 overflow-hidden relative">
+            <img loading="lazy" decoding="async"
+              src="https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=600&h=340&fit=crop&q=80"
+              alt="Phase 3 Monitoring and Automated Backups"
+              class="w-full h-full object-cover"
+              onerror="handleImgError(this, 'Phase 3: Monitoring & Backups', true)"
+            />
+            <span class="absolute top-3 left-3 px-2.5 py-1 rounded-md text-[11px] font-bold bg-emerald-600/90 text-white backdrop-blur-sm">Phase 3</span>
+          </div>
+          <div class="p-4 sm:p-5">
+            <h4 class="text-sm font-bold text-slate-900">SLA Monitoring &amp; Daily Backups</h4>
+            <p class="text-xs text-slate-500 mt-1.5 leading-relaxed">Track sub-3-second catalog query response times, review low-stock triggers, and audit automated encrypted midnight SQL snapshots.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive 8-Step Deployment Checklist -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+          <div>
+            <h3 class="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path d="M9 11l3 3L22 4" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" stroke-linecap="round" />
+                </svg>
+              </span>
+              Deployment Execution Checklist
+            </h3>
+            <p class="text-xs text-slate-500 mt-0.5">Track rollout milestones across infrastructure setup and store cutover (persisted locally).</p>
+          </div>
+          <div class="text-right">
+            <span id="deploy-progress-text" class="text-xs sm:text-sm font-bold text-indigo-700">0 / 8 steps completed (0%)</span>
+          </div>
+        </div>
+
+        <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200 mb-5">
+          <div id="deploy-progress-bar" class="h-full bg-gradient-to-r from-indigo-600 to-emerald-500 rounded-full transition-all duration-500" style="width: 0%;"></div>
+        </div>
+
+        <div id="checklist-container" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <!-- Rendered dynamically -->
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ╔═══════════════════════════════════════════════════╗
+         ║ TAB 2: LIVE POS BILLING & INVENTORY               ║
+         ╚═══════════════════════════════════════════════════╝ -->
+    <section id="tab-pos" class="tab-panel space-y-6">
+
+      <!-- POS Hero Banner -->
+      <div class="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0f172a] via-[#132a2e] to-[#065f46] text-white shadow-lg border border-slate-800">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center p-6 sm:p-7">
+          <div class="lg:col-span-8 space-y-2.5">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-xs font-semibold">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+                <line x1="3" y1="6" x2="21" y2="6" />
+              </svg>
+              Live Counter Operations
+            </div>
+            <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight">POS Billing &amp; IMEI Inventory Hub</h2>
+            <p class="text-sm text-slate-200/90 max-w-2xl leading-relaxed">
+              Search handsets by SKU or IMEI, restock serialized inventory, apply GST with automated CGST/SGST bifurcation, and print compliant tax invoices instantly.
+            </p>
+          </div>
+          <div class="lg:col-span-4">
+            <div class="rounded-xl overflow-hidden border border-white/15 shadow-xl bg-slate-900 aspect-[16/9]">
+              <img loading="lazy" decoding="async"
+                src="https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=900&h=500&fit=crop&q=85"
+                alt="Point of Sale counter checkout"
+                class="w-full h-full object-cover"
+                onerror="handleImgError(this, 'POS Billing Counter', true)"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Split Responsive Workspace: Inventory (Left) + Sticky POS Checkout (Right) -->
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+
+        <!-- LEFT / MAIN PANEL: INVENTORY CATALOGUE (7 cols on xl) -->
+        <div class="xl:col-span-7 space-y-5">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5">
+
+            <!-- Toolbar: Title, View Toggle, Add Product Button -->
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <span class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+                      <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+                      <line x1="12" y1="22.08" x2="12" y2="12" />
+                    </svg>
+                  </span>
+                  Inventory Catalogue
+                  <span id="inventory-count-badge" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">10 items</span>
+                </h3>
+              </div>
+
+              <div class="flex items-center gap-2 flex-wrap">
+                <!-- Grid / Table View Switcher -->
+                <div class="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                  <button type="button" id="btn-view-grid" onclick="setInventoryView('grid')"
+                    class="px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 bg-white text-indigo-700 shadow-sm">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /><rect x="3" y="14" width="7" height="7" />
+                    </svg>
+                    Grid
+                  </button>
+                  <button type="button" id="btn-view-table" onclick="setInventoryView('table')"
+                    class="px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" />
+                      <line x1="3" y1="6" x2="3.01" y2="6" /><line x1="3" y1="12" x2="3.01" y2="12" /><line x1="3" y1="18" x2="3.01" y2="18" />
+                    </svg>
+                    Table
+                  </button>
+                </div>
+
+                <!-- Collapsible Add New Product Button (Admin/Manager) -->
+                <button type="button" id="btn-toggle-add-product" onclick="toggleAddProductForm()"
+                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-sm">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                    <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                  </svg>
+                  Add Product
+                </button>
+              </div>
+            </div>
+
+            <!-- Collapsible Add New Product Drawer (Admin/Manager Only) -->
+            <div id="add-product-drawer" class="hidden mb-5 p-4 rounded-xl bg-slate-50 border border-indigo-200/80 space-y-3">
+              <div class="flex items-center justify-between">
+                <h4 class="text-sm font-bold text-slate-900">Register New Catalogue Item</h4>
+                <button type="button" onclick="toggleAddProductForm(false)" class="text-slate-400 hover:text-slate-700 p-1">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                </button>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="sm:col-span-2">
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Product Name *</label>
+                  <input id="new-name" type="text" placeholder="e.g., Samsung Galaxy M35 5G (8GB/128GB)"
+                    class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Category *</label>
+                  <select id="new-category" class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <option value="Smartphones">Smartphones</option>
+                    <option value="Chargers">Chargers</option>
+                    <option value="Audio">Audio</option>
+                    <option value="Protection">Protection</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">SKU *</label>
+                  <input id="new-sku" type="text" placeholder="SAM-M35-128"
+                    class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">HSN Code *</label>
+                  <input id="new-hsn" type="text" value="8517" placeholder="8517"
+                    class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Unit Price (₹) *</label>
+                  <input id="new-price" type="number" min="1" placeholder="19999"
+                    class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Opening Qty *</label>
+                  <input id="new-qty" type="number" min="1" placeholder="2"
+                    class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Warranty (Months)</label>
+                  <input id="new-warranty" type="number" min="0" value="12"
+                    class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Product Image URL (Optional)</label>
+                  <input id="new-img" type="url" placeholder="https://..."
+                    class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">IMEI Numbers (Comma-separated; required for Smartphones, must match Qty)</label>
+                <input id="new-imei" type="text" placeholder="e.g., 356789012345701, 356789012345702"
+                  class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+
+              <div id="add-product-msg" class="hidden text-xs font-semibold px-3 py-2 rounded-lg"></div>
+
+              <div class="flex justify-end gap-2 pt-1">
+                <button type="button" onclick="toggleAddProductForm(false)" class="px-3.5 py-2 rounded-lg text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">Cancel</button>
+                <button type="button" onclick="addNewProduct()" class="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm">Save to Inventory</button>
+              </div>
+            </div>
+
+            <!-- Search Bar & Category Filter Pills -->
+            <div class="space-y-3 mb-4">
+              <div class="relative">
+                <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+                <input id="inventory-search" type="text" oninput="renderInventory()"
+                  placeholder="Search by product name, SKU, HSN, or 15-digit IMEI..."
+                  class="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-400 transition-all" />
+              </div>
+
+              <div id="category-pills" class="flex flex-wrap gap-1.5">
+                <!-- Rendered dynamically -->
+              </div>
+            </div>
+
+            <!-- Visual Grid View -->
+            <div id="inventory-grid-view" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <!-- Populated by JS -->
+            </div>
+
+            <!-- Compact Table View -->
+            <div id="inventory-table-view" class="hidden overflow-x-auto rounded-xl border border-slate-200">
+              <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <th class="py-2.5 px-3">Product</th>
+                    <th class="py-2.5 px-3">SKU / HSN</th>
+                    <th class="py-2.5 px-3">Price</th>
+                    <th class="py-2.5 px-3">Stock</th>
+                    <th class="py-2.5 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="inventory-table-body" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- RIGHT / STICKY PANEL: POS BILLING COUNTER (5 cols on xl) -->
+        <div class="xl:col-span-5 xl:sticky xl:top-32 space-y-5">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 relative overflow-hidden">
+
+            <div class="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-100">
+              <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                <span class="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <rect x="2" y="5" width="20" height="14" rx="2" /><line x1="2" y1="10" x2="22" y2="10" />
+                  </svg>
+                </span>
+                POS Billing Counter
+              </h3>
+              <button type="button" id="btn-sample-bill" onclick="loadSampleBill()"
+                class="text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1.5 rounded-lg transition-colors">
+                Load Sample Bill
+              </button>
+            </div>
+
+            <!-- Technician Role Lock Banner -->
+            <div id="pos-role-lock-banner" class="hidden mb-4 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
+              <div class="flex items-start gap-3">
+                <svg class="w-5 h-5 text-amber-600 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+                <div>
+                  <h4 class="text-xs font-bold uppercase tracking-wide text-amber-800">Billing Checkout Locked for Technician Role</h4>
+                  <p class="text-xs text-amber-800/90 mt-1">Technicians have read-only inventory access here. Switch to <strong>Administrator</strong>, <strong>Store Manager</strong>, or <strong>Sales Executive</strong> in the top header to generate customer tax invoices.</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Billing Form Wrapper (Disabled when Technician) -->
+            <div id="pos-checkout-controls" class="space-y-4">
+              <!-- Customer Details -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Customer Name</label>
+                  <input id="cust-name" type="text" value="Walk-in Customer" placeholder="Customer full name"
+                    class="w-full px-3 py-2 text-xs sm:text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Mobile (10-digit)</label>
+                  <input id="cust-phone" type="tel" maxlength="10" placeholder="9848012345"
+                    class="w-full px-3 py-2 text-xs sm:text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+              </div>
+
+              <!-- Product & IMEI Selector -->
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Select Item</label>
+                  <select id="bill-product" onchange="handleBillProductChange()"
+                    class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  </select>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Qty</label>
+                    <input id="bill-qty" type="number" min="1" value="1"
+                      class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                  </div>
+                  <div id="bill-imei-wrap" class="sm:col-span-2 hidden">
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Select Available IMEI</label>
+                    <select id="bill-imei"
+                      class="w-full px-3 py-2 text-xs font-mono bg-white border border-indigo-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    </select>
+                  </div>
+                  <div id="bill-add-btn-wrap" class="sm:col-span-2">
+                    <button type="button" onclick="addSelectedToCart()"
+                      class="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-sm">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                      Add to Bill
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Separate full-width Add Button when IMEI selector is visible -->
+                <button type="button" id="bill-add-imei-btn" onclick="addSelectedToCart()"
+                  class="hidden w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-sm">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                  Add Serialized Handset to Bill
+                </button>
+              </div>
+
+              <div id="bill-inline-msg" class="hidden text-xs font-semibold px-3 py-2 rounded-lg"></div>
+
+              <!-- Active Cart Table -->
+              <div class="rounded-xl border border-slate-200 overflow-hidden">
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr class="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        <th class="py-2 px-2.5">Item</th>
+                        <th class="py-2 px-2 text-center">Qty</th>
+                        <th class="py-2 px-2 text-right">Amount</th>
+                        <th class="py-2 px-2"></th>
+                      </tr>
+                    </thead>
+                    <tbody id="cart-tbody" class="divide-y divide-slate-100"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Discount, GST & Payment Controls -->
+              <div class="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Discount (₹)</label>
+                  <input id="bill-discount" type="number" min="0" value="0" oninput="renderCart()"
+                    class="w-full px-2.5 py-2 text-xs sm:text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">GST (%)</label>
+                  <input id="bill-gst" type="number" min="0" max="28" value="18" oninput="renderCart()"
+                    class="w-full px-2.5 py-2 text-xs sm:text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Payment</label>
+                  <select id="bill-payment"
+                    class="w-full px-2.5 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <option value="UPI">UPI</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Card">Card</option>
+                    <option value="EMI">EMI</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Automatic CGST / SGST Breakdown Card -->
+              <div class="rounded-xl bg-slate-900 text-white p-4 space-y-1.5 text-xs">
+                <div class="flex justify-between text-slate-300">
+                  <span>Subtotal</span>
+                  <span id="calc-subtotal" class="font-mono">₹0</span>
+                </div>
+                <div class="flex justify-between text-slate-300">
+                  <span>Discount</span>
+                  <span id="calc-discount" class="font-mono text-amber-300">- ₹0</span>
+                </div>
+                <div class="flex justify-between text-slate-300">
+                  <span>Taxable Value</span>
+                  <span id="calc-taxable" class="font-mono">₹0</span>
+                </div>
+                <div class="flex justify-between text-slate-300">
+                  <span id="calc-cgst-label">CGST (9%)</span>
+                  <span id="calc-cgst" class="font-mono">₹0</span>
+                </div>
+                <div class="flex justify-between text-slate-300 pb-2 border-b border-slate-700">
+                  <span id="calc-sgst-label">SGST (9%)</span>
+                  <span id="calc-sgst" class="font-mono">₹0</span>
+                </div>
+                <div class="flex justify-between items-center pt-1">
+                  <span class="text-sm font-bold text-white">Grand Total</span>
+                  <span id="calc-total" class="text-lg font-extrabold font-mono text-emerald-400">₹0</span>
+                </div>
+              </div>
+
+              <!-- Checkout Button -->
+              <button type="button" onclick="completeSale()"
+                class="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-bold bg-indigo-600 text-white hover:bg-indigo-700 active:scale-[0.99] transition-all shadow-md">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <polyline points="6 9 6 2 18 2 18 9" />
+                  <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+                  <rect x="6" y="14" width="12" height="8" />
+                </svg>
+                Complete Sale &amp; Generate Tax Invoice
+              </button>
+            </div>
+          </div>
+
+          <!-- Inline Latest Printable GST Tax Invoice Preview -->
+          <div id="latest-invoice-card" class="hidden bg-white rounded-2xl border-2 border-dashed border-indigo-200 shadow-sm p-5">
+            <!-- Populated after completing a sale -->
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ╔═══════════════════════════════════════════════════╗
+         ║ TAB 3: SERVICE, WARRANTY & ANALYTICS              ║
+         ╚═══════════════════════════════════════════════════╝ -->
+    <section id="tab-service" class="tab-panel space-y-6">
+
+      <!-- Service Hero Banner -->
+      <div class="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0f172a] via-[#1e1b4b] to-[#4338ca] text-white shadow-lg border border-slate-800">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center p-6 sm:p-7">
+          <div class="lg:col-span-8 space-y-2.5">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-400/20 border border-indigo-300/30 text-indigo-100 text-xs font-semibold">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+              Post-Sales Operations &amp; Business Intelligence
+            </div>
+            <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Service Desk, Warranty &amp; Analytics</h2>
+            <p class="text-sm text-indigo-100/90 max-w-2xl leading-relaxed">
+              Verify serialized handset warranties in one click, progress repair job cards from intake to delivery, audit tax invoices, and manage encrypted JSON state backups.
+            </p>
+          </div>
+          <div class="lg:col-span-4">
+            <div class="rounded-xl overflow-hidden border border-white/15 shadow-xl bg-slate-900 aspect-[16/9]">
+              <img loading="lazy" decoding="async"
+                src="https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=900&h=500&fit=crop&q=85"
+                alt="Mobile technician precision repair bench"
+                class="w-full h-full object-cover"
+                onerror="handleImgError(this, 'Service & Repair Bench', true)"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4 KPI Summary Cards -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 border-t-4 border-t-indigo-600">
+          <div class="flex items-center justify-between text-slate-500 mb-2">
+            <span class="text-xs font-bold uppercase tracking-wider">Total Revenue</span>
+            <span class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </span>
+          </div>
+          <div id="kpi-total-rev" class="text-2xl font-extrabold text-slate-900 font-mono">₹0</div>
+          <div id="kpi-rev-breakdown" class="text-[11px] font-medium text-slate-500 mt-1">Sales: ₹0 · Repairs: ₹0</div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 border-t-4 border-t-emerald-600">
+          <div class="flex items-center justify-between text-slate-500 mb-2">
+            <span class="text-xs font-bold uppercase tracking-wider">Tax Invoices</span>
+            <span class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
+            </span>
+          </div>
+          <div id="kpi-total-bills" class="text-2xl font-extrabold text-slate-900 font-mono">0</div>
+          <div class="text-[11px] font-medium text-slate-500 mt-1">GST-compliant retail bills</div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 border-t-4 border-t-amber-500">
+          <div class="flex items-center justify-between text-slate-500 mb-2">
+            <span class="text-xs font-bold uppercase tracking-wider">Low &amp; Out-of-Stock</span>
+            <span class="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
+            </span>
+          </div>
+          <div id="kpi-low-stock" class="text-2xl font-extrabold text-slate-900 font-mono">0</div>
+          <div id="kpi-stock-sub" class="text-[11px] font-medium text-slate-500 mt-1">Items at or below threshold</div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 border-t-4 border-t-rose-600">
+          <div class="flex items-center justify-between text-slate-500 mb-2">
+            <span class="text-xs font-bold uppercase tracking-wider">Active Repair Jobs</span>
+            <span class="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" /></svg>
+            </span>
+          </div>
+          <div id="kpi-active-repairs" class="text-2xl font-extrabold text-slate-900 font-mono">0</div>
+          <div id="kpi-repairs-sub" class="text-[11px] font-medium text-slate-500 mt-1">In workshop queue</div>
+        </div>
+      </div>
+
+      <!-- Two-Column Operations Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- LEFT COLUMN (7 cols): Warranty Lookup + Repair Job Tracker -->
+        <div class="lg:col-span-7 space-y-6">
+
+          <!-- IMEI Warranty Verification -->
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+            <h3 class="text-base font-bold text-slate-900 flex items-center gap-2 mb-1">
+              <span class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M9 12l2 2 4-4" /></svg>
+              </span>
+              IMEI Warranty Verification
+            </h3>
+            <p class="text-xs text-slate-500 mb-3">Look up active manufacturer/store warranty coverage against sold handset records.</p>
+
+            <div class="flex flex-col sm:flex-row gap-2.5">
+              <input id="warranty-imei-input" type="text" placeholder="Enter 15-digit sold IMEI number"
+                class="flex-1 px-3.5 py-2.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <button type="button" onclick="verifyWarranty()"
+                class="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-sm shrink-0">
+                Verify IMEI
+              </button>
+            </div>
+
+            <!-- Clickable Sample Sold IMEI Chips -->
+            <div class="mt-3 flex flex-wrap items-center gap-1.5">
+              <span class="text-[11px] font-semibold text-slate-500">Quick test sold IMEIs:</span>
+              <div id="sample-imei-chips" class="flex flex-wrap gap-1.5"></div>
+            </div>
+
+            <div id="warranty-result-card" class="hidden mt-4"></div>
+          </div>
+
+          <!-- Repair Job Tracker -->
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <span class="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-100">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" /></svg>
+                  </span>
+                  Repair Job Tracker
+                </h3>
+                <p class="text-xs text-slate-500 mt-0.5">Lifecycle: Received → In Progress → Ready → Delivered</p>
+              </div>
+              <span id="repair-role-badge" class="hidden text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                Read-Only (Sales Role)
+              </span>
+            </div>
+
+            <!-- Log New Repair Job Form -->
+            <div id="repair-form-wrap" class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3 mb-5">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Customer Name *</label>
+                  <input id="rep-cust" type="text" placeholder="e.g., Srinivas Rao"
+                    class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Customer Phone *</label>
+                  <input id="rep-phone" type="tel" maxlength="10" placeholder="9848054321"
+                    class="w-full px-3 py-2 text-xs sm:text-sm font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Device Model &amp; IMEI *</label>
+                  <input id="rep-device" type="text" placeholder="OnePlus 11R (8623...)"
+                    class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Issue Description *</label>
+                  <input id="rep-issue" type="text" placeholder="AMOLED Display Replacement"
+                    class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Est. Charge (₹) *</label>
+                  <input id="rep-charge" type="number" min="0" value="1800"
+                    class="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+              </div>
+
+              <div id="repair-form-msg" class="hidden text-xs font-semibold px-3 py-2 rounded-lg"></div>
+
+              <div class="flex justify-end">
+                <button type="button" onclick="createRepairJob()"
+                  class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-sm">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                  Create Repair Job
+                </button>
+              </div>
+            </div>
+
+            <!-- Repairs Table -->
+            <div class="overflow-x-auto rounded-xl border border-slate-200">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    <th class="py-2.5 px-3">Job ID</th>
+                    <th class="py-2.5 px-3">Customer &amp; Device</th>
+                    <th class="py-2.5 px-3">Issue</th>
+                    <th class="py-2.5 px-3 text-right">Charge</th>
+                    <th class="py-2.5 px-3">Status</th>
+                    <th class="py-2.5 px-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="repairs-tbody" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- RIGHT COLUMN (5 cols): Recent Invoices Report + Backup & Recovery -->
+        <div class="lg:col-span-5 space-y-6">
+
+          <!-- Recent Tax Invoices -->
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                <span class="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                </span>
+                Recent Tax Invoices
+              </h3>
+            </div>
+
+            <div class="relative mb-3">
+              <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input id="invoice-search" type="text" oninput="renderBillsReport()"
+                placeholder="Filter by invoice no., customer, payment, or IMEI..."
+                class="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </div>
+
+            <div class="overflow-x-auto rounded-xl border border-slate-200">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    <th class="py-2.5 px-3">Invoice</th>
+                    <th class="py-2.5 px-3">Customer</th>
+                    <th class="py-2.5 px-3 text-right">Total</th>
+                    <th class="py-2.5 px-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="bills-report-tbody" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Backup & Recovery -->
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+            <h3 class="text-base font-bold text-slate-900 flex items-center gap-2 mb-1">
+              <span class="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center border border-slate-200">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+              </span>
+              Backup &amp; Disaster Recovery
+            </h3>
+            <p class="text-xs text-slate-500 leading-relaxed mb-4">
+              Production runs automated daily MySQL dumps. In offline prototype mode, export a full JSON snapshot or restore a previously saved backup into <code class="font-mono text-slate-700">localStorage</code>.
+            </p>
+
+            <div id="backup-role-note" class="hidden mb-3 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 font-medium"></div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button type="button" id="btn-export-backup" onclick="exportJsonBackup()"
+                class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-sm">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+                Download JSON Backup
+              </button>
+
+              <button type="button" id="btn-restore-backup" onclick="triggerRestoreInput()"
+                class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-white text-slate-800 border border-slate-300 hover:bg-slate-50 transition-colors">
+                <svg class="w-4 h-4 text-indigo-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
+                Restore JSON Backup
+              </button>
+              <input id="restore-file-input" type="file" accept=".json,application/json" class="hidden" onchange="handleRestoreFile(event)" />
+            </div>
+
+            <div class="mt-3 pt-3 border-t border-slate-100">
+              <button type="button" id="btn-reset-demo" onclick="openResetModal()"
+                class="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                Reset Demo Data (Administrator Only)
+              </button>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- Executive Footer -->
+  <footer class="bg-[#0f172a] text-slate-400 border-t border-slate-800 mt-10">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+      <div>
+        <strong class="text-white">Apex Mobile Hub</strong> — Retail POS &amp; Offline SRS Deployment Prototype
+      </div>
+      <div class="text-slate-500">
+        GSTIN: 37AABCA4582K1Z5 • Persistent LocalStorage Engine • Zero External Backend Required
+      </div>
+    </div>
+  </footer>
+
+</div>
+
+<!-- ═══════════════════════════════════════════════════════
+     MODAL 1: RESTOCK EXISTING PRODUCT (Admin / Manager)
+═══════════════════════════════════════════════════════ -->
+<div id="restock-modal" class="modal-backdrop hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-5 sm:p-6 space-y-4">
+    <div class="flex items-center justify-between">
+      <div>
+        <h3 class="text-base font-bold text-slate-900">Restock Inventory Item</h3>
+        <p id="restock-product-subtitle" class="text-xs text-slate-500 mt-0.5"></p>
+      </div>
+      <button type="button" onclick="closeModal('restock-modal')" class="text-slate-400 hover:text-slate-700 p-1">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+      </button>
+    </div>
+
+    <input type="hidden" id="restock-prod-id" />
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-700 mb-1">Quantity to Add *</label>
+      <input id="restock-qty" type="number" min="1" value="1"
+        class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+    </div>
+
+    <div id="restock-imei-wrap">
+      <label class="block text-xs font-semibold text-slate-700 mb-1">New IMEI Numbers (Comma-separated) *</label>
+      <textarea id="restock-imeis" rows="3" placeholder="e.g., 356789012345611, 356789012345612"
+        class="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+      <p class="text-[11px] text-slate-500 mt-1">Must provide exact number of unique IMEIs matching the restock quantity.</p>
+    </div>
+
+    <div id="restock-msg" class="hidden text-xs font-semibold px-3 py-2 rounded-lg"></div>
+
+    <div class="flex justify-end gap-2 pt-2">
+      <button type="button" onclick="closeModal('restock-modal')" class="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">Cancel</button>
+      <button type="button" onclick="confirmRestock()" class="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm">Confirm Restock</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════
+     MODAL 2: VIEW / PRINT TAX INVOICE
+═══════════════════════════════════════════════════════ -->
+<div id="invoice-modal" class="modal-backdrop hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+    <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50">
+      <h3 class="text-sm font-bold text-slate-900">Tax Invoice Preview</h3>
+      <div class="flex items-center gap-2">
+        <button type="button" id="modal-print-invoice-btn"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="8" /></svg>
+          Print Invoice
+        </button>
+        <button type="button" onclick="closeModal('invoice-modal')" class="text-slate-400 hover:text-slate-700 p-1">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+        </button>
+      </div>
+    </div>
+    <div id="invoice-modal-body" class="p-5 sm:p-6 overflow-y-auto"></div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════
+     MODAL 3: CUSTOM CONFIRMATION FOR RESET DEMO DATA
+═══════════════════════════════════════════════════════ -->
+<div id="reset-confirm-modal" class="modal-backdrop hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-5 sm:p-6 space-y-4">
+    <div class="flex items-start gap-3">
+      <div class="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
+      </div>
+      <div>
+        <h3 class="text-base font-bold text-slate-900">Reset All Demo Data?</h3>
+        <p class="text-xs text-slate-600 mt-1 leading-relaxed">
+          This will clear all custom inventory additions, newly generated invoices, and repair status updates, restoring the default 10-item catalogue and pre-seeded analytics records.
+        </p>
+      </div>
+    </div>
+    <div class="flex justify-end gap-2 pt-2">
+      <button type="button" onclick="closeModal('reset-confirm-modal')" class="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">Cancel</button>
+      <button type="button" onclick="confirmResetDemoData()" class="px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 shadow-sm">Yes, Reset Data</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════
+     APPLICATION LOGIC (Vanilla ES6, Offline LocalStorage)
+═══════════════════════════════════════════════════════ -->
+<script>
+  // ─────────────────────────────────────────────────────────
+  // 1. CONSTANTS, CONFIGURATION & FALLBACK SVG GENERATOR
+  // ─────────────────────────────────────────────────────────
+  const STORAGE_KEY = 'apex_msms_v3';
+  const STORE_INFO = {
+    name: 'Apex Mobile Hub',
+    tagline: 'Authorized Multi-Brand Mobile Retail & Service Center',
+    address: 'MG Road, Main Retail Plaza, Guntur, Andhra Pradesh - 522002',
+    phone: '+91 863 224 8910',
+    gstin: '37AABCA4582K1Z5',
+    stateCode: '37 (Andhra Pradesh)'
+  };
+
+  /**
+   * Generates a clean, URL-encoded inline SVG data URI fallback (no base64)
+   * so no broken image icon ever appears if opened offline or if a host fails.
+   */
+  function makeFallbackSvg(label, isDarkHero = false) {
+    const safeLabel = String(label || 'Apex Mobile Hub').slice(0, 34).replace(/[<>&"']/g, '');
+    const bg = isDarkHero ? '#1e293b' : '#f1f5f9';
+    const accent = isDarkHero ? '#4f46e5' : '#6366f1';
+    const fg = isDarkHero ? '#e2e8f0' : '#475569';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400">
+      <rect width="600" height="400" fill="${bg}"/>
+      <rect x="265" y="115" width="70" height="110" rx="12" fill="none" stroke="${accent}" stroke-width="5"/>
+      <line x1="290" y1="205" x2="310" y2="205" stroke="${accent}" stroke-width="4" stroke-linecap="round"/>
+      <text x="300" y="268" font-family="system-ui, sans-serif" font-size="18" font-weight="600" fill="${fg}" text-anchor="middle">${safeLabel}</text>
+      <text x="300" y="294" font-family="system-ui, sans-serif" font-size="12" fill="${fg}" opacity="0.65" text-anchor="middle">Image unavailable</text>
+    </svg>`;
+    return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
+  }
+
+  function handleImgError(imgEl, label, isDarkHero = false) {
+    if (imgEl.dataset.fallbackApplied) return;
+    imgEl.dataset.fallbackApplied = '1';
+    imgEl.src = makeFallbackSvg(label, isDarkHero);
+    imgEl.style.objectFit = 'cover';
+  }
+
+  /** HTML escape helper to prevent XSS / broken markup */
+  function escHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatINR(num) {
+    return '₹' + Math.round(Number(num) || 0).toLocaleString('en-IN');
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 2. ARCHITECTURE & DEPLOYMENT DATA
+  // ─────────────────────────────────────────────────────────
+  const ARCH_NODE_DETAILS = {
+    client: {
+      title: 'Presentation Layer (Client POS Terminals)',
+      badge: 'SRS Modules: M1 UI, M6 Billing, M7 Service Intake',
+      hardware: 'Counter Desktop PC (Intel i3+, 8GB RAM), Billing Laptop, or Android/iPad Tablet + 80mm Thermal / A4 Laser Printer.',
+      security: 'Mandatory HTTP-to-HTTPS redirect (HSTS), browser session timeout, zero plaintext credential storage.',
+      notes: 'Renders role-scoped interfaces so Sales Executives never see Admin backup controls, and Technicians stay focused on repair queues and IMEI warranty verification.'
+    },
+    server: {
+      title: 'Application Layer (Cloud Web & API Server)',
+      badge: 'SRS Modules: M1 Auth, M4 IMEI Engine, M6 GST Calc, M9 Reports',
+      hardware: 'Ubuntu 24.04 LTS Cloud VPS (2 vCPU, 4GB RAM, SSD) running Nginx reverse proxy + Gunicorn + Python (Django / Flask).',
+      security: 'Argon2/bcrypt password hashing, strict RBAC middleware, parameterized queries, and server-side atomic stock deduction locks.',
+      notes: 'Validates 15-digit IMEI uniqueness globally across active stock and historical invoices, calculates CGST/SGST splits automatically, and enforces sub-3-second catalog search SLA.'
+    },
+    db: {
+      title: 'Database Layer (Normalized MySQL 8.0 Storage)',
+      badge: 'SRS Module: M10 Automated Backup & Audit Integrity',
+      hardware: 'Managed MySQL 8.0 InnoDB cluster on private VPC subnet with SSD IOPS and daily encrypted offsite S3 snapshots.',
+      security: 'Encrypted connections (TLS), least-privilege DB user accounts, foreign-key referential integrity, and immutable invoice audit logs.',
+      notes: 'Stores 9 Core Tables (Product, Category, Supplier, Employee, Customer, Bill, Bill_Details, Payment, Repair_Job) + 3 Supporting Tables (Device_Unit, Purchase, Purchase_Item).'
+    }
+  };
+
+  const DEPLOY_STEPS = [
+    { id: 1, phase: 'Phase 1: Setup', title: '1. Production MySQL Schema', desc: 'Deploy 9 core + 3 supporting tables with foreign keys and unique IMEI index.' },
+    { id: 2, phase: 'Phase 1: Setup', title: '2. Cloud Server & WSGI Stack', desc: 'Configure Ubuntu LTS, Nginx reverse proxy, and Python Django/Flask backend.' },
+    { id: 3, phase: 'Phase 1: Setup', title: '3. TLS & RBAC Hardening', desc: 'Install SSL certificate, enable HTTPS redirect, hashed passwords, and 4 role policies.' },
+    { id: 4, phase: 'Phase 1: Setup', title: '4. Master Inventory & GSTIN Setup', desc: 'Load store GSTIN, HSN codes, supplier master, and opening serialized handset IMEIs.' },
+    { id: 5, phase: 'Phase 2: Launch', title: '5. User Acceptance Testing (UAT)', desc: 'Verify 12 SRS test cases: IMEI duplication block, CGST/SGST math, and stock deduction.' },
+    { id: 6, phase: 'Phase 2: Launch', title: '6. Role-Specific Staff Training', desc: 'Train Sales staff on POS checkout, Technicians on job cards, and Managers on restocking.' },
+    { id: 7, phase: 'Phase 2: Launch', title: '7. Counter Go-Live Cutover', desc: 'Connect GST receipt printer and transition live customer billing from manual registers.' },
+    { id: 8, phase: 'Phase 3: Ops', title: '8. SLA Monitoring & Automated Backups', desc: 'Verify <3s search latency alerts and test nightly encrypted SQL snapshot restoration.' }
+  ];
+
+  // ─────────────────────────────────────────────────────────
+  // 3. DEFAULT SEED STATE (10 REALISTIC PRODUCTS + ANALYTICS)
+  // ─────────────────────────────────────────────────────────
+  function getDefaultState() {
+    return {
+      role: 'Admin',
+      checklist: [1, 2, 3, 4, 5],
+      products: [
+        {
+          id: 1,
+          name: 'Samsung Galaxy A55 5G (8GB/128GB, Iceblue)',
+          category: 'Smartphones',
+          sku: 'SAM-A55-128',
+          hsn: '8517',
+          price: 32999,
+          qty: 3,
+          lowLimit: 2,
+          warrantyMonths: 12,
+          imeis: ['356789012345601', '356789012345602', '356789012345603'],
+          img: 'https://images.samsung.com/is/image/samsung/p6pim/in/sm-a556elbgins/gallery/in-galaxy-a55-5g-sm-a556-498926-sm-a556elbgins-540255018?$720_576_JPG$',
+          fit: 'contain'
+        },
+        {
+          id: 2,
+          name: 'Apple iPhone 16 (128GB, Ultramarine)',
+          category: 'Smartphones',
+          sku: 'APL-IP16-128',
+          hsn: '8517',
+          price: 74900,
+          qty: 2,
+          lowLimit: 2,
+          warrantyMonths: 12,
+          imeis: ['359812045678901', '359812045678902'],
+          img: 'https://www.futureworldindia.in/media/catalog/product/i/m/image_2025-09-03_114005618.png',
+          fit: 'contain'
+        },
+        {
+          id: 3,
+          name: 'Redmi Note 14 Pro 5G (8GB/256GB)',
+          category: 'Smartphones',
+          sku: 'XIA-RN14P-256',
+          hsn: '8517',
+          price: 24999,
+          qty: 4,
+          lowLimit: 2,
+          warrantyMonths: 12,
+          imeis: ['864521098765401', '864521098765402', '864521098765403', '864521098765404'],
+          img: 'https://i03.appmifile.com/866_item_in/01/07/2025/efe737a5d3ab09f262856cb164bf7ec3!600x600!85.png',
+          fit: 'contain'
+        },
+        {
+          id: 4,
+          name: 'OnePlus Nord 4 5G (8GB/256GB, Obsidian)',
+          category: 'Smartphones',
+          sku: 'OPL-N4-256',
+          hsn: '8517',
+          price: 28999,
+          qty: 2,
+          lowLimit: 2,
+          warrantyMonths: 12,
+          imeis: ['862340019283701', '862340019283702'],
+          img: 'https://oasis.opstatics.com/content/dam/oasis/page/2024/global/product/avalon/black.png',
+          fit: 'contain'
+        },
+        {
+          id: 5,
+          name: 'Vivo V40 5G (8GB/128GB, Titanium Grey)',
+          category: 'Smartphones',
+          sku: 'VIV-V40-128',
+          hsn: '8517',
+          price: 34999,
+          qty: 1,
+          lowLimit: 2,
+          warrantyMonths: 12,
+          imeis: ['867910054321801'],
+          img: 'https://media-ik.croma.com/Croma%20Assets/Communication/Mobiles/Images/308796_0_p58edl.png',
+          fit: 'contain'
+        },
+        {
+          id: 6,
+          name: '25W USB-C PD Fast Charger Adapter',
+          category: 'Chargers',
+          sku: 'ACC-CHG-25W',
+          hsn: '8504',
+          price: 1299,
+          qty: 14,
+          lowLimit: 5,
+          warrantyMonths: 6,
+          imeis: [],
+          img: 'https://images.unsplash.com/photo-1583863788434-e58a36330cf0?w=480&h=360&fit=crop&q=80',
+          fit: 'cover'
+        },
+        {
+          id: 7,
+          name: 'Ambrane 20,000mAh 22.5W Power Bank',
+          category: 'Chargers',
+          sku: 'ACC-PB-20K',
+          hsn: '8507',
+          price: 1699,
+          qty: 6,
+          lowLimit: 3,
+          warrantyMonths: 6,
+          imeis: [],
+          img: 'https://ambraneindia.com/cdn/shop/files/power-bank-20000mah.webp?v=1763204548',
+          fit: 'contain'
+        },
+        {
+          id: 8,
+          name: 'ANC True Wireless Earbuds (TWS)',
+          category: 'Audio',
+          sku: 'ACC-TWS-PRO',
+          hsn: '8518',
+          price: 2199,
+          qty: 9,
+          lowLimit: 4,
+          warrantyMonths: 12,
+          imeis: [],
+          img: 'https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=480&h=360&fit=crop&q=80',
+          fit: 'cover'
+        },
+        {
+          id: 9,
+          name: '9H Edge-to-Edge Tempered Glass',
+          category: 'Protection',
+          sku: 'ACC-TG-9H',
+          hsn: '7007',
+          price: 249,
+          qty: 28,
+          lowLimit: 8,
+          warrantyMonths: 0,
+          imeis: [],
+          img: 'https://wayona.in/wp-content/uploads/2023/09/ip15_pc-01.jpg',
+          fit: 'contain'
+        },
+        {
+          id: 10,
+          name: 'Matte Silicone Protective Back Cover',
+          category: 'Protection',
+          sku: 'ACC-CASE-SIL',
+          hsn: '3926',
+          price: 399,
+          qty: 19,
+          lowLimit: 5,
+          warrantyMonths: 0,
+          imeis: [],
+          img: 'https://annachy-prod-assets.annachy.com/pims/products-v1/025862APPIPH13BLA_1.png',
+          fit: 'contain'
+        }
+      ],
+      soldImeis: {
+        '356789012345590': {
+          product: 'Samsung Galaxy A55 5G (8GB/128GB, Iceblue)',
+          billId: 'INV-2026-1001',
+          customer: 'Karthik Reddy',
+          saleDate: '2026-10-14',
+          warrantyMonths: 12
+        },
+        '359812045678899': {
+          product: 'Apple iPhone 16 (128GB, Ultramarine)',
+          billId: 'INV-2026-1002',
+          customer: 'Ananya Sharma',
+          saleDate: '2026-11-05',
+          warrantyMonths: 12
+        }
+      },
+      bills: [
+        {
+          billId: 'INV-2026-1002',
+          date: '2026-11-05',
+          customer: 'Ananya Sharma',
+          phone: '9848219044',
+          payment: 'Card',
+          items: [
+            { prodId: 2, name: 'Apple iPhone 16 (128GB, Ultramarine)', hsn: '8517', price: 74900, qty: 1, imei: '359812045678899', warrantyMonths: 12 },
+            { prodId: 6, name: '25W USB-C PD Fast Charger Adapter', hsn: '8504', price: 1299, qty: 1, imei: null, warrantyMonths: 6 }
+          ],
+          subtotal: 76199,
+          discount: 1000,
+          taxable: 75199,
+          gstPct: 18,
+          cgst: 6768,
+          sgst: 6768,
+          tax: 13536,
+          total: 88735
+        },
+        {
+          billId: 'INV-2026-1001',
+          date: '2026-10-14',
+          customer: 'Karthik Reddy',
+          phone: '9701458821',
+          payment: 'UPI',
+          items: [
+            { prodId: 1, name: 'Samsung Galaxy A55 5G (8GB/128GB, Iceblue)', hsn: '8517', price: 32999, qty: 1, imei: '356789012345590', warrantyMonths: 12 },
+            { prodId: 9, name: '9H Edge-to-Edge Tempered Glass', hsn: '7007', price: 249, qty: 1, imei: null, warrantyMonths: 0 },
+            { prodId: 10, name: 'Matte Silicone Protective Back Cover', hsn: '3926', price: 399, qty: 1, imei: null, warrantyMonths: 0 }
+          ],
+          subtotal: 33647,
+          discount: 647,
+          taxable: 33000,
+          gstPct: 18,
+          cgst: 2970,
+          sgst: 2970,
+          tax: 5940,
+          total: 38940
+        }
+      ],
+      repairs: [
+        {
+          id: 'REP-203',
+          customer: 'Prakash Naidu',
+          phone: '9866120934',
+          device: 'Redmi Note 13 Pro (864521009911223)',
+          issue: 'Charging Port & Sub-Board Replacement',
+          charge: 1450,
+          status: 'Received',
+          date: '2026-11-19'
+        },
+        {
+          id: 'REP-202',
+          customer: 'Meenakshi Devi',
+          phone: '9440198231',
+          device: 'OnePlus Nord CE 3 (862340099887766)',
+          issue: 'AMOLED Display Assembly Replacement',
+          charge: 4800,
+          status: 'In Progress',
+          date: '2026-11-18'
+        },
+        {
+          id: 'REP-201',
+          customer: 'Ramesh Babu',
+          phone: '9989011245',
+          device: 'Samsung Galaxy A54 (356000111222333)',
+          issue: 'Original 5000mAh Battery Replacement',
+          charge: 2100,
+          status: 'Delivered',
+          date: '2026-11-12'
+        }
+      ]
+    };
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 4. STATE PERSISTENCE & UI RUNTIME STATE
+  // ─────────────────────────────────────────────────────────
+  const IMEI_RE = /^\d{15}$/;
+  const PHONE_RE = /^[6-9]\d{9}$/;
+  const jsArg = v => escHtml(JSON.stringify(v));
+
+  /** Local (not UTC) YYYY-MM-DD, so invoices dated after midnight IST are not stamped with yesterday. */
+  function todayLocal(d = new Date()) {
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+  function parseLocalDate(iso) {
+    const [y, m, d] = String(iso).split('-').map(Number);
+    return new Date(y, (m || 1) - 1, d || 1);
+  }
+  /** Adds months without overflowing (31 Jan + 1 month = 28/29 Feb, not 3 Mar). */
+  function addMonths(date, months) {
+    const r = new Date(date.getFullYear(), date.getMonth() + months, 1);
+    const last = new Date(r.getFullYear(), r.getMonth() + 1, 0).getDate();
+    r.setDate(Math.min(date.getDate(), last));
+    return r;
+  }
+  function amountInWords(num) {
+    let n = Math.round(Number(num) || 0);
+    if (n <= 0) return 'Zero Rupees Only';
+    const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+    const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+    const two = x => (x < 20 ? ones[x] : tens[Math.floor(x / 10)] + (x % 10 ? ' ' + ones[x % 10] : ''));
+    const three = x => (x >= 100 ? ones[Math.floor(x / 100)] + ' Hundred' + (x % 100 ? ' ' : '') : '') + two(x % 100);
+    let out = '';
+    for (const [v, label] of [[10000000, 'Crore'], [100000, 'Lakh'], [1000, 'Thousand']]) {
+      const q = Math.floor(n / v);
+      if (q) out += three(q) + ' ' + label + ' ';
+      n %= v;
+    }
+    return (out + (n ? three(n) : '')).trim() + ' Rupees Only';
+  }
+  function nextSeq(items, key, floor) {
+    return items.reduce((m, x) => { const r = /(\d+)$/.exec(x[key]); return r ? Math.max(m, +r[1]) : m; }, floor) + 1;
+  }
+  const nextBillId = dateStr => `INV-${dateStr.slice(0, 4)}-${nextSeq(state.bills, 'billId', 1000)}`;
+  const nextRepairId = () => `REP-${nextSeq(state.repairs, 'id', 200)}`;
+
+  /** Rebuilds a safe state from storage or a backup file so missing/corrupt fields can never crash a render. */
+  function normalizeState(raw) {
+    const s = raw && typeof raw === 'object' ? raw : {};
+    const n = (v, f = 0) => (Number.isFinite(Number(v)) ? Number(v) : f);
+    const t = (v, f = '') => (v == null ? f : String(v));
+    const list = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
+    const ids = new Set();
+    const products = list(s.products).map((p, i) => {
+      const imeis = Array.isArray(p.imeis) ? p.imeis.map(String) : [];
+      return { ...p, id: n(p.id, i + 1), name: t(p.name, 'Unnamed product'), category: t(p.category, imeis.length ? 'Smartphones' : 'Protection'),
+        sku: t(p.sku, 'SKU-' + (i + 1)), hsn: t(p.hsn, '8517'), price: Math.max(0, n(p.price)),
+        qty: imeis.length ? imeis.length : Math.max(0, Math.trunc(n(p.qty))), lowLimit: Math.max(0, Math.trunc(n(p.lowLimit, 2))),
+        warrantyMonths: Math.max(0, Math.trunc(n(p.warrantyMonths))), imeis, img: t(p.img), fit: p.fit === 'cover' ? 'cover' : 'contain' };
+    }).filter(p => !ids.has(p.id) && ids.add(p.id));
+    const bills = list(s.bills).filter(b => b.billId).map(b => ({ ...b, billId: t(b.billId), date: t(b.date, todayLocal()),
+      customer: t(b.customer, 'Walk-in Customer'), phone: t(b.phone, '—'), payment: t(b.payment, 'Cash'),
+      items: list(b.items).map(i => ({ ...i, name: t(i.name), hsn: t(i.hsn, '8517'), price: n(i.price), qty: Math.max(1, Math.trunc(n(i.qty, 1))),
+        imei: i.imei ? t(i.imei) : null, warrantyMonths: Math.max(0, n(i.warrantyMonths)) })),
+      subtotal: n(b.subtotal), discount: n(b.discount), taxable: n(b.taxable), gstPct: n(b.gstPct, 18), cgst: n(b.cgst), sgst: n(b.sgst), tax: n(b.tax), total: n(b.total) }));
+    const flow = ['Received', 'In Progress', 'Ready', 'Delivered'];
+    const repairs = list(s.repairs).filter(r => r.id).map(r => ({ ...r, id: t(r.id), customer: t(r.customer), phone: t(r.phone, '—'),
+      device: t(r.device), issue: t(r.issue), charge: Math.max(0, n(r.charge)),
+      status: flow.includes(r.status) ? r.status : (r.status === 'Completed' ? 'Delivered' : 'Received'), date: t(r.date, todayLocal()) }));
+    const sold = {};
+    Object.entries(s.soldImeis && typeof s.soldImeis === 'object' ? s.soldImeis : {}).forEach(([k, v]) => {
+      if (v && typeof v === 'object') sold[k] = { ...v, product: t(v.product), billId: t(v.billId), customer: t(v.customer), saleDate: t(v.saleDate, todayLocal()), warrantyMonths: Math.max(0, n(v.warrantyMonths, 12)) };
+    });
+    return { role: ['Admin', 'Manager', 'Sales', 'Technician'].includes(s.role) ? s.role : 'Admin',
+      checklist: [...new Set((Array.isArray(s.checklist) ? s.checklist : []).map(Number).filter(x => Number.isInteger(x) && x >= 1 && x <= 8))],
+      products, soldImeis: sold, bills, repairs };
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return getDefaultState();
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.products) || !Array.isArray(parsed.bills)) return getDefaultState();
+      return normalizeState(parsed);
+    } catch (err) {
+      console.warn('LocalStorage read failed, loading default seed:', err);
+      return getDefaultState();
+    }
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (err) {
+      showToast('Could not persist to localStorage (storage quota or private mode).', 'error');
+    }
+  }
+
+  let state = loadState();
+  let cart = [];
+  let activeCategory = 'All';
+  let inventoryViewMode = 'grid'; // 'grid' | 'table'
+  let activeTabId = 'tab-deploy';
+
+  // ─────────────────────────────────────────────────────────
+  // 5. TOAST NOTIFICATIONS & MODAL HELPERS
+  // ─────────────────────────────────────────────────────────
+  function showToast(message, type = 'success') {
+    const container = document.getElementById('toast-container');
+    const styles = {
+      success: 'bg-slate-900 text-white border-emerald-500/60',
+      error: 'bg-rose-700 text-white border-rose-400',
+      info: 'bg-indigo-700 text-white border-indigo-400'
+    };
+    const toast = document.createElement('div');
+    toast.className = `toast-enter pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-lg text-xs font-semibold ${styles[type] || styles.info}`;
+    toast.innerHTML = `
+      <span class="w-2 h-2 rounded-full ${type === 'error' ? 'bg-rose-200' : type === 'info' ? 'bg-indigo-200' : 'bg-emerald-400'} shrink-0"></span>
+      <span class="leading-snug">${escHtml(message)}</span>
+    `;
+    container.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      toast.style.transition = 'opacity 0.25s ease';
+      setTimeout(() => toast.remove(), 260);
+    }, 3400);
+  }
+
+  function showInlineMessage(elId, type, text) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    el.className = `text-xs font-semibold px-3 py-2 rounded-lg border ${
+      type === 'error'
+        ? 'bg-rose-50 text-rose-800 border-rose-200'
+        : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+    }`;
+    el.textContent = text;
+    el.classList.remove('hidden');
+  }
+
+  function hideInlineMessage(elId) {
+    const el = document.getElementById(elId);
+    if (el) el.classList.add('hidden');
+  }
+
+  let lastFocus = null;
+  function openModal(id) {
+    const m = document.getElementById(id);
+    lastFocus = document.activeElement;
+    m.classList.remove('hidden');
+    const f = m.querySelector('input:not([type=hidden]), textarea, select, button');
+    if (f) f.focus();
+  }
+
+  function closeModal(id) {
+    document.getElementById(id).classList.add('hidden');
+    if (lastFocus && document.body.contains(lastFocus)) lastFocus.focus();
+    lastFocus = null;
+  }
+
+  // Close modals on backdrop click
+  document.addEventListener('click', (e) => {
+    if (e.target.classList.contains('modal-backdrop')) {
+      closeModal(e.target.id);
+    }
+  });
+
+  // ─────────────────────────────────────────────────────────
+  // 6. ROLE-BASED ACCESS CONTROL (RBAC) ACROSS ALL 3 TABS
+  // ─────────────────────────────────────────────────────────
+  const ROLE_PERMISSIONS = {
+    Admin: {
+      pill: 'Full Access',
+      banner: 'Administrator Mode: Full permissions across Inventory, POS Billing, Service Repairs, JSON Backup/Restore, and Demo Reset.',
+      canManageStock: true,
+      canBill: true,
+      canManageRepairs: true,
+      canBackup: true,
+      canRestore: true,
+      canReset: true
+    },
+    Manager: {
+      pill: 'Stock & Ops',
+      banner: 'Store Manager Mode: Can add/restock inventory, process POS bills, track repairs, and export backups. Demo Reset & Restore are restricted to Administrator.',
+      canManageStock: true,
+      canBill: true,
+      canManageRepairs: true,
+      canBackup: true,
+      canRestore: false,
+      canReset: false
+    },
+    Sales: {
+      pill: 'POS Billing',
+      banner: 'Sales Executive Mode: Enabled for POS Billing, Invoice Viewing, and IMEI Warranty Lookup. Stock edits, Repair updates, and Backups are locked.',
+      canManageStock: false,
+      canBill: true,
+      canManageRepairs: false,
+      canBackup: false,
+      canRestore: false,
+      canReset: false
+    },
+    Technician: {
+      pill: 'Service Desk',
+      banner: 'Technician Mode: Enabled for Repair Job Management and IMEI Warranty Verification. POS Checkout, Stock edits, and Backups are locked.',
+      canManageStock: false,
+      canBill: false,
+      canManageRepairs: true,
+      canBackup: false,
+      canRestore: false,
+      canReset: false
+    }
+  };
+
+  function getPermissions() {
+    return ROLE_PERMISSIONS[state.role] || ROLE_PERMISSIONS.Admin;
+  }
+
+  function handleRoleChange() {
+    const sel = document.getElementById('global-role-select');
+    state.role = sel.value;
+    saveState();
+    applyRoleUI();
+    renderAll();
+    showToast(`Switched active role to ${sel.options[sel.selectedIndex].text}`, 'info');
+  }
+
+  function applyRoleUI() {
+    const perms = getPermissions();
+    document.getElementById('global-role-select').value = state.role;
+    document.getElementById('role-pill-indicator').textContent = perms.pill;
+    document.getElementById('global-role-banner-text').textContent = perms.banner;
+
+    // Tab 2: Add Product button & drawer
+    const btnAddProd = document.getElementById('btn-toggle-add-product');
+    if (perms.canManageStock) {
+      btnAddProd.classList.remove('hidden');
+    } else {
+      btnAddProd.classList.add('hidden');
+      document.getElementById('add-product-drawer').classList.add('hidden');
+    }
+
+    // Tab 2: POS Checkout panel lock for Technician
+    const posLockBanner = document.getElementById('pos-role-lock-banner');
+    const posControls = document.getElementById('pos-checkout-controls');
+    const btnSample = document.getElementById('btn-sample-bill');
+    if (perms.canBill) {
+      posLockBanner.classList.add('hidden');
+      posControls.classList.remove('opacity-45', 'pointer-events-none', 'select-none');
+      btnSample.disabled = false;
+      btnSample.classList.remove('opacity-40', 'cursor-not-allowed');
+    } else {
+      posLockBanner.classList.remove('hidden');
+      posControls.classList.add('opacity-45', 'pointer-events-none', 'select-none');
+      btnSample.disabled = true;
+      btnSample.classList.add('opacity-40', 'cursor-not-allowed');
+    }
+
+    // Tab 3: Repair form lock for Sales
+    const repairFormWrap = document.getElementById('repair-form-wrap');
+    const repairBadge = document.getElementById('repair-role-badge');
+    if (perms.canManageRepairs) {
+      repairFormWrap.classList.remove('hidden');
+      repairBadge.classList.add('hidden');
+    } else {
+      repairFormWrap.classList.add('hidden');
+      repairBadge.classList.remove('hidden');
+    }
+
+    // Tab 3: Backup, Restore & Reset enforcement
+    const btnExport = document.getElementById('btn-export-backup');
+    const btnRestore = document.getElementById('btn-restore-backup');
+    const btnReset = document.getElementById('btn-reset-demo');
+    const backupNote = document.getElementById('backup-role-note');
+
+    btnExport.disabled = !perms.canBackup;
+    btnExport.classList.toggle('opacity-40', !perms.canBackup);
+    btnExport.classList.toggle('cursor-not-allowed', !perms.canBackup);
+
+    btnRestore.disabled = !perms.canRestore;
+    btnRestore.classList.toggle('opacity-40', !perms.canRestore);
+    btnRestore.classList.toggle('cursor-not-allowed', !perms.canRestore);
+
+    btnReset.disabled = !perms.canReset;
+    btnReset.classList.toggle('opacity-40', !perms.canReset);
+    btnReset.classList.toggle('cursor-not-allowed', !perms.canReset);
+
+    if (!perms.canBackup) {
+      backupNote.textContent = 'Backup & Recovery actions are locked for your current role. Switch to Administrator or Store Manager.';
+      backupNote.classList.remove('hidden');
+    } else if (!perms.canReset) {
+      backupNote.textContent = 'You can download JSON backups as Store Manager. Restoring backups and resetting demo data require Administrator privileges.';
+      backupNote.classList.remove('hidden');
+    } else {
+      backupNote.classList.add('hidden');
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 7. TAB NAVIGATION
+  // ─────────────────────────────────────────────────────────
+  const TAB_KEYS = { 'tab-deploy': 'deploy', 'tab-pos': 'pos', 'tab-service': 'service' };
+
+  function switchTab(tabId, updateHash = true) {
+    if (!TAB_KEYS[tabId]) tabId = 'tab-deploy';
+    activeTabId = tabId;
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === tabId));
+    document.querySelectorAll('.nav-tab-btn').forEach(btn => {
+      const on = btn.id === 'nav-' + tabId;
+      btn.setAttribute('aria-selected', String(on));
+      ['bg-indigo-600', 'text-white', 'shadow-sm'].forEach(c => btn.classList.toggle(c, on));
+      ['text-slate-600', 'hover:text-indigo-700', 'hover:bg-indigo-50'].forEach(c => btn.classList.toggle(c, !on));
+    });
+    if (updateHash) { try { history.replaceState(null, '', '#' + TAB_KEYS[tabId]); } catch (e) { /* sandboxed */ } }
+    window.scrollTo({ top: 0 });
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 8. TAB 1: ARCHITECTURE & DEPLOYMENT CHECKLIST
+  // ─────────────────────────────────────────────────────────
+  function selectArchNode(key, btnEl) {
+    document.querySelectorAll('.arch-node').forEach(n => n.classList.remove('selected'));
+    if (btnEl) btnEl.classList.add('selected');
+
+    const info = ARCH_NODE_DETAILS[key] || ARCH_NODE_DETAILS.client;
+    document.getElementById('arch-detail-panel').innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+        <h4 class="text-sm font-bold text-slate-900">${escHtml(info.title)}</h4>
+        <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800">${escHtml(info.badge)}</span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-slate-700">
+        <div class="bg-white p-3 rounded-lg border border-slate-200">
+          <div class="font-bold text-slate-900 mb-1">Hardware &amp; Runtime</div>
+          <p class="leading-relaxed text-slate-600">${escHtml(info.hardware)}</p>
+        </div>
+        <div class="bg-white p-3 rounded-lg border border-slate-200">
+          <div class="font-bold text-slate-900 mb-1">Security &amp; Compliance</div>
+          <p class="leading-relaxed text-slate-600">${escHtml(info.security)}</p>
+        </div>
+      </div>
+      <p class="text-xs text-slate-600 mt-3 leading-relaxed"><strong class="text-slate-800">Operational Role:</strong> ${escHtml(info.notes)}</p>
+    `;
+  }
+
+  function renderChecklist() {
+    const container = document.getElementById('checklist-container');
+    container.innerHTML = DEPLOY_STEPS.map(step => {
+      const checked = state.checklist.includes(step.id);
+      return `
+        <label class="flex items-start gap-3 p-3.5 rounded-xl border transition-all cursor-pointer ${
+          checked ? 'bg-emerald-50/50 border-emerald-200' : 'bg-slate-50/70 border-slate-200 hover:border-indigo-300'
+        }">
+          <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleChecklistStep(${step.id})"
+            class="mt-0.5 w-4 h-4 rounded accent-indigo-600 cursor-pointer shrink-0" />
+          <div class="flex-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs sm:text-sm font-bold ${checked ? 'text-slate-900 line-through decoration-emerald-500/60' : 'text-slate-900'}">${escHtml(step.title)}</span>
+              <span class="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">${escHtml(step.phase)}</span>
+            </div>
+            <p class="text-xs text-slate-500 mt-1 leading-relaxed">${escHtml(step.desc)}</p>
+          </div>
+        </label>
+      `;
+    }).join('');
+
+    const done = state.checklist.length;
+    const total = DEPLOY_STEPS.length;
+    const pct = Math.round((done / total) * 100);
+    document.getElementById('deploy-progress-text').textContent = `${done} / ${total} steps completed (${pct}%)`;
+    document.getElementById('deploy-progress-bar').style.width = `${pct}%`;
+  }
+
+  function toggleChecklistStep(stepId) {
+    if (state.checklist.includes(stepId)) {
+      state.checklist = state.checklist.filter(id => id !== stepId);
+    } else {
+      state.checklist.push(stepId);
+    }
+    saveState();
+    renderChecklist();
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 9. TAB 2: INVENTORY CATALOGUE, SEARCH, RESTOCK & ADD
+  // ─────────────────────────────────────────────────────────
+  const CATEGORIES = ['All', 'Smartphones', 'Chargers', 'Audio', 'Protection'];
+
+  function setCategoryFilter(cat) {
+    activeCategory = cat;
+    renderInventory();
+  }
+
+  function setInventoryView(mode) {
+    inventoryViewMode = mode;
+    const gridBtn = document.getElementById('btn-view-grid');
+    const tableBtn = document.getElementById('btn-view-table');
+    const gridView = document.getElementById('inventory-grid-view');
+    const tableView = document.getElementById('inventory-table-view');
+
+    if (mode === 'grid') {
+      gridBtn.className = 'px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 bg-white text-indigo-700 shadow-sm';
+      tableBtn.className = 'px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900';
+      gridView.classList.remove('hidden');
+      tableView.classList.add('hidden');
+    } else {
+      tableBtn.className = 'px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 bg-white text-indigo-700 shadow-sm';
+      gridBtn.className = 'px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900';
+      tableView.classList.remove('hidden');
+      gridView.classList.add('hidden');
+    }
+  }
+
+  function getStockBadgeHtml(prod) {
+    if (prod.qty === 0) {
+      return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Out of Stock</span>`;
+    }
+    if (prod.qty <= prod.lowLimit) {
+      return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>Low Stock (${prod.qty})</span>`;
+    }
+    return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>In Stock (${prod.qty})</span>`;
+  }
+
+  function renderCategoryPills() {
+    const container = document.getElementById('category-pills');
+    container.innerHTML = CATEGORIES.map(cat => {
+      const count = cat === 'All'
+        ? state.products.length
+        : state.products.filter(p => p.category === cat).length;
+      const isActive = activeCategory === cat;
+      return `
+        <button type="button" onclick="setCategoryFilter('${cat}')"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border ${
+            isActive
+              ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+              : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-700'
+          }">
+          ${cat} <span class="ml-1 opacity-75">(${count})</span>
+        </button>
+      `;
+    }).join('');
+  }
+
+  function getFilteredProducts() {
+    const q = (document.getElementById('inventory-search')?.value || '').trim().toLowerCase();
+    return state.products.filter(p => {
+      const catMatch = activeCategory === 'All' || p.category === activeCategory;
+      if (!catMatch) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        p.hsn.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        (p.imeis || []).some(im => im.toLowerCase().includes(q))
+      );
+    });
+  }
+
+  function renderInventory() {
+    renderCategoryPills();
+    const filtered = getFilteredProducts();
+    const perms = getPermissions();
+    document.getElementById('inventory-count-badge').textContent = `${filtered.length} of ${state.products.length} items`;
+
+    // 1. Visual Grid View
+    const gridEl = document.getElementById('inventory-grid-view');
+    if (!filtered.length) {
+      gridEl.innerHTML = `<div class="sm:col-span-2 text-center py-10 text-sm text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-300">No products match your search or category filter.</div>`;
+    } else {
+      gridEl.innerHTML = filtered.map(p => {
+        const isCover = p.fit === 'cover';
+        const imgClass = isCover ? 'w-full h-full object-cover' : 'w-full h-full object-contain p-3';
+        const isSerialized = p.category === 'Smartphones' || (p.imeis && p.imeis.length > 0);
+
+        return `
+          <div class="group bg-white rounded-xl border border-slate-200 overflow-hidden hover:border-indigo-300 hover:shadow-md transition-all flex flex-col">
+            <div class="relative h-44 product-studio-frame border-b border-slate-100 flex items-center justify-center overflow-hidden">
+              <img src="${escHtml(p.img || '')}" alt="${escHtml(p.name)}" loading="lazy"
+                class="${imgClass} group-hover:scale-[1.03] transition-transform duration-300"
+                data-fb="${escHtml(p.sku)}" />
+              <span class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-slate-900/80 text-white backdrop-blur-sm">
+                ${escHtml(p.category)}
+              </span>
+              <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-white/95 text-slate-700 border border-slate-200 shadow-sm">
+                ${escHtml(p.sku)}
+              </span>
+            </div>
+
+            <div class="p-3.5 flex-1 flex flex-col justify-between gap-3">
+              <div>
+                <h4 class="text-sm font-bold text-slate-900 leading-snug line-clamp-2">${escHtml(p.name)}</h4>
+                <div class="flex items-baseline justify-between gap-2 mt-2">
+                  <span class="text-base font-extrabold text-indigo-700 font-mono">${formatINR(p.price)}</span>
+                  <span class="text-[11px] font-mono text-slate-400">HSN ${escHtml(p.hsn)}</span>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5 mt-2">
+                  ${getStockBadgeHtml(p)}
+                  ${p.warrantyMonths > 0 ? `<span class="text-[11px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">${p.warrantyMonths}m Warranty</span>` : ''}
+                  ${isSerialized ? `<span class="text-[11px] font-medium text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100">IMEI Tracked</span>` : ''}
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2 pt-2 border-t border-slate-100">
+                <button type="button" onclick="quickSelectForBill(${p.id})" ${p.qty === 0 || !perms.canBill ? 'disabled' : ''}
+                  class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                    p.qty === 0 || !perms.canBill
+                      ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                      : 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm'
+                  }">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                  ${isSerialized ? 'Select for Bill' : 'Add to Bill'}
+                </button>
+                ${perms.canManageStock ? `
+                  <button type="button" onclick="openRestockModal(${p.id})"
+                    class="px-2.5 py-2 rounded-lg text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 transition-colors">
+                    + Restock
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // 2. Compact Table View
+    const tbody = document.getElementById('inventory-table-body');
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-500">No products match your search criteria.</td></tr>`;
+    } else {
+      tbody.innerHTML = filtered.map(p => {
+        const isCover = p.fit === 'cover';
+        return `
+          <tr class="hover:bg-slate-50/80">
+            <td class="py-2.5 px-3">
+              <div class="flex items-center gap-2.5">
+                <div class="w-10 h-10 rounded-lg border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center">
+                  <img src="${escHtml(p.img || '')}" alt="${escHtml(p.name)}" loading="lazy"
+                    class="${isCover ? 'w-full h-full object-cover' : 'w-full h-full object-contain p-0.5'}"
+                    data-fb="${escHtml(p.sku)}" />
+                </div>
+                <div class="min-w-0">
+                  <div class="font-semibold text-slate-900 truncate max-w-[200px]">${escHtml(p.name)}</div>
+                  <div class="text-[11px] text-slate-500">${escHtml(p.category)}${p.imeis.length ? ` · ${p.imeis.length} IMEIs` : ''}</div>
+                </div>
+              </div>
+            </td>
+            <td class="py-2.5 px-3 font-mono text-[11px] text-slate-600">
+              <div class="font-semibold text-slate-800">${escHtml(p.sku)}</div>
+              <div>HSN ${escHtml(p.hsn)}</div>
+            </td>
+            <td class="py-2.5 px-3 font-mono font-bold text-slate-900">${formatINR(p.price)}</td>
+            <td class="py-2.5 px-3">${getStockBadgeHtml(p)}</td>
+            <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+              <button type="button" onclick="quickSelectForBill(${p.id})" ${p.qty === 0 || !perms.canBill ? 'disabled' : ''}
+                class="px-2.5 py-1.5 rounded-md text-[11px] font-semibold ${
+                  p.qty === 0 || !perms.canBill ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                }">Bill</button>
+              ${perms.canManageStock ? `
+                <button type="button" onclick="openRestockModal(${p.id})"
+                  class="px-2 py-1.5 rounded-md text-[11px] font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50">+ Stock</button>
+              ` : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // 3. Populate Billing Product Dropdown
+    const billSel = document.getElementById('bill-product');
+    const prevVal = billSel.value;
+    billSel.innerHTML = state.products.map(p =>
+      `<option value="${p.id}" ${p.qty === 0 ? 'disabled' : ''}>${escHtml(p.name)} — ${formatINR(p.price)} (Qty: ${p.qty})</option>`
+    ).join('');
+    if (prevVal && state.products.some(p => String(p.id) === String(prevVal) && p.qty > 0)) {
+      billSel.value = prevVal;
+    }
+    handleBillProductChange();
+  }
+
+  function toggleAddProductForm(forceState) {
+    const drawer = document.getElementById('add-product-drawer');
+    if (typeof forceState === 'boolean') {
+      drawer.classList.toggle('hidden', !forceState);
+    } else {
+      drawer.classList.toggle('hidden');
+    }
+    hideInlineMessage('add-product-msg');
+  }
+
+  function getAllExistingImeis() {
+    return new Set([
+      ...Object.keys(state.soldImeis || {}),
+      ...state.products.flatMap(p => p.imeis || [])
+    ]);
+  }
+
+  const parseImeis = raw => raw.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
+
+  function validateImeis(list, qty) {
+    if (list.length !== qty) return `Enter exactly ${qty} IMEI number(s); you entered ${list.length}.`;
+    const bad = list.find(im => !IMEI_RE.test(im));
+    if (bad) return `IMEI "${bad}" is invalid. It must be exactly 15 digits.`;
+    if (new Set(list).size !== list.length) return 'The same IMEI appears more than once in your list.';
+    const taken = getAllExistingImeis();
+    const dup = list.find(im => taken.has(im));
+    return dup ? `IMEI ${dup} already exists in active or sold records.` : '';
+  }
+
+  function addNewProduct() {
+    if (!getPermissions().canManageStock) {
+      showToast('Permission denied for current role.', 'error');
+      return;
+    }
+    const val = id => document.getElementById(id).value.trim();
+    const fail = msg => showInlineMessage('add-product-msg', 'error', msg);
+    const name = val('new-name');
+    const category = document.getElementById('new-category').value;
+    const sku = val('new-sku').toUpperCase();
+    const hsn = val('new-hsn') || '8517';
+    const price = Number(val('new-price'));
+    const qty = Number(val('new-qty'));
+    const warrantyMonths = Math.max(0, Math.trunc(Number(val('new-warranty')) || 0));
+    const img = val('new-img');
+
+    if (!name || !sku || !(price > 0) || !Number.isInteger(qty) || qty <= 0) {
+      return fail('Enter a product name, SKU, a price above ₹0 and a whole-number opening quantity.');
+    }
+    if (!/^[A-Z0-9][A-Z0-9._-]*$/.test(sku)) return fail('SKU may only contain letters, numbers, dots, hyphens and underscores.');
+    if (!/^\d{4,8}$/.test(hsn)) return fail('HSN code must be 4 to 8 digits.');
+    if (img && !/^https?:\/\//i.test(img)) return fail('Image URL must start with http:// or https://.');
+    if (state.products.some(p => p.sku.toUpperCase() === sku)) {
+      return fail(`SKU "${sku}" already exists. Use "+ Restock" on the existing item.`);
+    }
+
+    const imeis = parseImeis(val('new-imei'));
+    if (category === 'Smartphones' || imeis.length) {
+      const err = validateImeis(imeis, qty);
+      if (err) return fail(err);
+    }
+
+    const nextId = state.products.length ? Math.max(...state.products.map(p => p.id)) + 1 : 1;
+    state.products.unshift({
+      id: nextId, name, category, sku, hsn, price, qty,
+      lowLimit: category === 'Smartphones' ? 2 : 5,
+      warrantyMonths, imeis, img: img || makeFallbackSvg(sku, false), fit: 'contain'
+    });
+
+    saveState();
+    ['new-name', 'new-sku', 'new-price', 'new-qty', 'new-img', 'new-imei'].forEach(id => {
+      document.getElementById(id).value = '';
+    });
+    toggleAddProductForm(false);
+    renderAll();
+    showToast(`Added "${name}" (${sku}) to inventory.`, 'success');
+  }
+
+  // Restock Modal Logic
+  function openRestockModal(prodId) {
+    if (!getPermissions().canManageStock) return;
+    const prod = state.products.find(p => p.id === prodId);
+    if (!prod) return;
+
+    const isSerialized = prod.category === 'Smartphones' || prod.imeis.length > 0;
+    document.getElementById('restock-prod-id').value = prod.id;
+    document.getElementById('restock-product-subtitle').textContent = `${prod.name} (Current Stock: ${prod.qty})`;
+    document.getElementById('restock-qty').value = 1;
+    document.getElementById('restock-imeis').value = '';
+    document.getElementById('restock-imei-wrap').classList.toggle('hidden', !isSerialized);
+    hideInlineMessage('restock-msg');
+    openModal('restock-modal');
+  }
+
+  function confirmRestock() {
+    const prod = state.products.find(p => p.id === Number(document.getElementById('restock-prod-id').value));
+    const addQty = Number(document.getElementById('restock-qty').value);
+    const fail = msg => showInlineMessage('restock-msg', 'error', msg);
+    if (!prod || !Number.isInteger(addQty) || addQty <= 0) return fail('Enter a whole-number quantity of 1 or more.');
+
+    if (prod.category === 'Smartphones' || prod.imeis.length) {
+      const list = parseImeis(document.getElementById('restock-imeis').value);
+      const err = validateImeis(list, addQty);
+      if (err) return fail(err);
+      prod.imeis.push(...list);
+    }
+
+    prod.qty += addQty;
+    saveState();
+    closeModal('restock-modal');
+    renderAll();
+    showToast(`Restocked +${addQty} unit(s) of ${prod.name}.`, 'success');
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 10. TAB 2: POS BILLING, CART, GST SPLIT & TAX INVOICE
+  // ─────────────────────────────────────────────────────────
+  function quickSelectForBill(prodId) {
+    if (!getPermissions().canBill) {
+      showToast('Billing is locked for Technician role.', 'error');
+      return;
+    }
+    const prod = state.products.find(p => p.id === prodId);
+    if (!prod || prod.qty <= 0) return;
+
+    const billSel = document.getElementById('bill-product');
+    billSel.value = String(prod.id);
+    handleBillProductChange();
+
+    const isSerialized = prod.imeis && prod.imeis.length > 0;
+    if (!isSerialized) {
+      // Directly add 1 accessory unit to cart for rapid POS speed
+      document.getElementById('bill-qty').value = 1;
+      addSelectedToCart();
+    } else {
+      // Focus IMEI selector so cashier picks exact serialized box IMEI
+      const imeiSel = document.getElementById('bill-imei');
+      imeiSel.focus();
+      showToast(`Selected "${prod.name}" — choose an IMEI and click Add.`, 'info');
+    }
+  }
+
+  function handleBillProductChange() {
+    const prodId = Number(document.getElementById('bill-product').value);
+    const prod = state.products.find(p => p.id === prodId);
+    const imeiWrap = document.getElementById('bill-imei-wrap');
+    const imeiSel = document.getElementById('bill-imei');
+    const qtyInput = document.getElementById('bill-qty');
+    const inlineAddWrap = document.getElementById('bill-add-btn-wrap');
+    const imeiAddBtn = document.getElementById('bill-add-imei-btn');
+
+    if (prod && prod.imeis && prod.imeis.length > 0) {
+      imeiWrap.classList.remove('hidden');
+      inlineAddWrap.classList.add('hidden');
+      imeiAddBtn.classList.remove('hidden');
+      const availableImeis = prod.imeis.filter(im => !cart.some(c => c.imei === im));
+      imeiSel.innerHTML = availableImeis.length
+        ? availableImeis.map(im => `<option value="${escHtml(im)}">${escHtml(im)}</option>`).join('')
+        : `<option value="">All IMEIs already in cart</option>`;
+      qtyInput.value = 1;
+      qtyInput.readOnly = true;
+      qtyInput.classList.add('bg-slate-100', 'text-slate-500');
+    } else {
+      imeiWrap.classList.add('hidden');
+      inlineAddWrap.classList.remove('hidden');
+      imeiAddBtn.classList.add('hidden');
+      imeiSel.innerHTML = '';
+      qtyInput.readOnly = false;
+      qtyInput.classList.remove('bg-slate-100', 'text-slate-500');
+    }
+  }
+
+  function addSelectedToCart() {
+    if (!getPermissions().canBill) return;
+    hideInlineMessage('bill-inline-msg');
+
+    const prodId = Number(document.getElementById('bill-product').value);
+    const qty = Number(document.getElementById('bill-qty').value);
+    const prod = state.products.find(p => p.id === prodId);
+
+    if (!prod || !Number.isInteger(qty) || qty <= 0) {
+      showInlineMessage('bill-inline-msg', 'error', 'Select a valid product and positive quantity.');
+      return;
+    }
+
+    const inCartQty = cart.filter(c => c.prodId === prod.id).reduce((sum, c) => sum + c.qty, 0);
+    if (inCartQty + qty > prod.qty) {
+      showInlineMessage('bill-inline-msg', 'error', `Insufficient stock for ${prod.name}. Only ${prod.qty - inCartQty} more available.`);
+      return;
+    }
+
+    let selectedImei = null;
+    if (prod.imeis && prod.imeis.length > 0) {
+      selectedImei = document.getElementById('bill-imei').value;
+      if (!selectedImei) {
+        showInlineMessage('bill-inline-msg', 'error', 'No available IMEI remaining for this handset.');
+        return;
+      }
+      if (cart.some(c => c.imei === selectedImei)) {
+        showInlineMessage('bill-inline-msg', 'error', `IMEI ${selectedImei} is already in the active bill.`);
+        return;
+      }
+      cart.push({
+        prodId: prod.id,
+        name: prod.name,
+        hsn: prod.hsn,
+        price: prod.price,
+        qty: 1,
+        imei: selectedImei,
+        warrantyMonths: prod.warrantyMonths,
+        img: prod.img,
+        fit: prod.fit
+      });
+    } else {
+      // Merge non-IMEI accessory line items cleanly
+      const existingLine = cart.find(c => c.prodId === prod.id && !c.imei);
+      if (existingLine) {
+        existingLine.qty += qty;
+      } else {
+        cart.push({
+          prodId: prod.id,
+          name: prod.name,
+          hsn: prod.hsn,
+          price: prod.price,
+          qty,
+          imei: null,
+          warrantyMonths: prod.warrantyMonths,
+          img: prod.img,
+          fit: prod.fit
+        });
+      }
+    }
+
+    renderCart();
+    handleBillProductChange();
+    showToast(`Added ${prod.name} to bill.`, 'success');
+  }
+
+  function removeCartItem(index) {
+    cart.splice(index, 1);
+    renderCart();
+    handleBillProductChange();
+  }
+
+  function loadSampleBill() {
+    if (!getPermissions().canBill) return;
+    cart = [];
+    const phone = state.products.find(p => p.id === 1 && p.qty >= 1 && p.imeis.length >= 1)
+               || state.products.find(p => p.category === 'Smartphones' && p.qty >= 1 && p.imeis.length >= 1);
+    const charger = state.products.find(p => p.id === 6 && p.qty >= 1);
+    const glass = state.products.find(p => p.id === 9 && p.qty >= 1);
+
+    if (!phone) {
+      showInlineMessage('bill-inline-msg', 'error', 'No smartphone stock available. Restock or reset demo data in Tab 3.');
+      return;
+    }
+
+    cart.push({
+      prodId: phone.id, name: phone.name, hsn: phone.hsn, price: phone.price,
+      qty: 1, imei: phone.imeis[0], warrantyMonths: phone.warrantyMonths, img: phone.img, fit: phone.fit
+    });
+    if (charger) {
+      cart.push({
+        prodId: charger.id, name: charger.name, hsn: charger.hsn, price: charger.price,
+        qty: 1, imei: null, warrantyMonths: charger.warrantyMonths, img: charger.img, fit: charger.fit
+      });
+    }
+    if (glass) {
+      cart.push({
+        prodId: glass.id, name: glass.name, hsn: glass.hsn, price: glass.price,
+        qty: 1, imei: null, warrantyMonths: glass.warrantyMonths, img: glass.img, fit: glass.fit
+      });
+    }
+
+    document.getElementById('cust-name').value = 'Vikramaditya Rao';
+    document.getElementById('cust-phone').value = '9848077654';
+    document.getElementById('bill-discount').value = 500;
+    document.getElementById('bill-gst').value = 18;
+    document.getElementById('bill-payment').value = 'UPI';
+
+    hideInlineMessage('bill-inline-msg');
+    renderCart();
+    handleBillProductChange();
+    showToast('Loaded sample flagship bundle with 18% GST.', 'info');
+  }
+
+  function computeBillTotals() {
+    const subtotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+    const rawDiscount = Math.max(0, Number(document.getElementById('bill-discount').value) || 0);
+    const discount = Math.min(rawDiscount, subtotal);
+    const gstPct = Math.min(28, Math.max(0, Number(document.getElementById('bill-gst').value) || 0));
+    const taxable = Math.max(0, subtotal - discount);
+    const tax = Math.round((taxable * gstPct) / 100);
+    const cgst = Math.floor(tax / 2);
+    const sgst = tax - cgst;
+    const total = taxable + tax;
+    return { subtotal, discount, taxable, gstPct, cgst, sgst, tax, total };
+  }
+
+  function renderCart() {
+    const tbody = document.getElementById('cart-tbody');
+    const navBadge = document.getElementById('nav-cart-badge');
+
+    const totalItems = cart.reduce((sum, i) => sum + i.qty, 0);
+    navBadge.textContent = totalItems;
+    navBadge.classList.toggle('hidden', totalItems === 0);
+
+    if (!cart.length) {
+      tbody.innerHTML = `<tr><td colspan="4" class="py-7 px-3 text-center text-slate-400">Cart is empty. Select items from the catalogue or load a sample bill.</td></tr>`;
+    } else {
+      tbody.innerHTML = cart.map((item, idx) => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2 px-2.5">
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 rounded border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center">
+                <img src="${escHtml(item.img || '')}" alt="" class="${item.fit === 'cover' ? 'w-full h-full object-cover' : 'w-full h-full object-contain p-0.5'}"
+                  onerror="handleImgError(this, 'Item', false)" />
+              </div>
+              <div class="min-w-0">
+                <div class="font-semibold text-slate-800 leading-tight truncate max-w-[170px]">${escHtml(item.name)}</div>
+                ${item.imei ? `<div class="text-[10px] font-mono text-indigo-600">IMEI: ${escHtml(item.imei)}</div>` : `<div class="text-[10px] text-slate-400">${formatINR(item.price)} / unit</div>`}
+              </div>
+            </div>
+          </td>
+          <td class="py-2 px-2 text-center font-semibold text-slate-700">${item.qty}</td>
+          <td class="py-2 px-2 text-right font-mono font-bold text-slate-900">${formatINR(item.price * item.qty)}</td>
+          <td class="py-2 px-2 text-right">
+            <button type="button" onclick="removeCartItem(${idx})" title="Remove item"
+              class="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    const t = computeBillTotals();
+    const halfGst = (t.gstPct / 2).toFixed(t.gstPct % 2 === 0 ? 0 : 1);
+    document.getElementById('calc-subtotal').textContent = formatINR(t.subtotal);
+    document.getElementById('calc-discount').textContent = `- ${formatINR(t.discount)}`;
+    document.getElementById('calc-taxable').textContent = formatINR(t.taxable);
+    document.getElementById('calc-cgst-label').textContent = `CGST (${halfGst}%)`;
+    document.getElementById('calc-sgst-label').textContent = `SGST (${halfGst}%)`;
+    document.getElementById('calc-cgst').textContent = formatINR(t.cgst);
+    document.getElementById('calc-sgst').textContent = formatINR(t.sgst);
+    document.getElementById('calc-total').textContent = formatINR(t.total);
+  }
+
+  function buildTaxInvoiceHtml(bill, showActionBar = true) {
+    const halfGst = (bill.gstPct / 2).toFixed(bill.gstPct % 2 === 0 ? 0 : 1);
+    return `
+      <div class="text-slate-900 text-xs">
+        <!-- Store Tax Header -->
+        <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b-2 border-slate-900">
+          <div>
+            <div class="text-lg font-extrabold tracking-tight text-slate-900">${escHtml(STORE_INFO.name)}</div>
+            <div class="text-[11px] text-slate-600">${escHtml(STORE_INFO.tagline)}</div>
+            <div class="text-[11px] text-slate-500 mt-1">${escHtml(STORE_INFO.address)}</div>
+            <div class="text-[11px] text-slate-600 mt-0.5">Ph: ${escHtml(STORE_INFO.phone)} | <strong>GSTIN: ${escHtml(STORE_INFO.gstin)}</strong></div>
+          </div>
+          <div class="sm:text-right">
+            <span class="inline-block px-2.5 py-1 rounded bg-slate-900 text-white text-[10px] font-bold uppercase tracking-widest">Tax Invoice</span>
+            <div class="text-sm font-extrabold font-mono text-indigo-700 mt-1.5">${escHtml(bill.billId)}</div>
+            <div class="text-[11px] text-slate-600">Date: <strong>${escHtml(bill.date)}</strong></div>
+            <div class="text-[11px] text-slate-600">Place of Supply: ${escHtml(STORE_INFO.stateCode)}</div>
+          </div>
+        </div>
+
+        <!-- Customer & Payment Metadata -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 py-3 border-b border-slate-200 bg-slate-50/80 px-3 rounded-lg my-3">
+          <div>
+            <div class="text-[10px] font-bold uppercase text-slate-400">Billed To</div>
+            <div class="font-bold text-slate-900">${escHtml(bill.customer)}</div>
+          </div>
+          <div>
+            <div class="text-[10px] font-bold uppercase text-slate-400">Mobile</div>
+            <div class="font-mono font-semibold text-slate-800">${escHtml(bill.phone || '—')}</div>
+          </div>
+          <div>
+            <div class="text-[10px] font-bold uppercase text-slate-400">Payment Mode</div>
+            <div class="font-bold text-emerald-700">${escHtml(bill.payment)} · PAID</div>
+          </div>
+        </div>
+
+        <!-- Line Items -->
+        <table class="w-full text-left border-collapse text-[11px] border border-slate-200">
+          <thead>
+            <tr class="bg-slate-100 border-b border-slate-200 font-bold text-slate-700">
+              <th class="py-2 px-2.5">Item &amp; IMEI</th>
+              <th class="py-2 px-2">HSN</th>
+              <th class="py-2 px-2 text-center">Qty</th>
+              <th class="py-2 px-2 text-right">Rate</th>
+              <th class="py-2 px-2.5 text-right">Amount</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200">
+            ${bill.items.map(item => `
+              <tr>
+                <td class="py-2 px-2.5">
+                  <div class="font-semibold text-slate-900">${escHtml(item.name)}</div>
+                  ${item.imei ? `<div class="font-mono text-[10px] text-slate-600">IMEI: ${escHtml(item.imei)}</div>` : ''}
+                  ${item.warrantyMonths > 0 ? `<div class="text-[10px] text-slate-500">Warranty: ${item.warrantyMonths} Months</div>` : ''}
+                </td>
+                <td class="py-2 px-2 font-mono text-slate-600">${escHtml(item.hsn || '8517')}</td>
+                <td class="py-2 px-2 text-center">${item.qty}</td>
+                <td class="py-2 px-2 text-right font-mono">${formatINR(item.price)}</td>
+                <td class="py-2 px-2.5 text-right font-mono font-semibold">${formatINR(item.price * item.qty)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+
+        <!-- Tax Summary -->
+        <div class="mt-4 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
+          <div class="text-[10px] text-slate-500 max-w-xs space-y-1">
+            <div class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[11px]">
+              PAID IN FULL (${escHtml(bill.payment)})
+            </div>
+            <p class="pt-1 font-semibold text-slate-700">Amount in words: ${amountInWords(bill.total)}</p>
+            <p class="pt-1">Goods once sold are covered under manufacturer/store warranty as per IMEI record. Subject to Guntur jurisdiction.</p>
+          </div>
+          <div class="w-full sm:w-64 space-y-1 text-xs bg-slate-50 p-3 rounded-xl border border-slate-200">
+            <div class="flex justify-between text-slate-600"><span>Subtotal</span><span class="font-mono">${formatINR(bill.subtotal)}</span></div>
+            <div class="flex justify-between text-slate-600"><span>Discount</span><span class="font-mono">- ${formatINR(bill.discount)}</span></div>
+            <div class="flex justify-between text-slate-700 font-medium"><span>Taxable Value</span><span class="font-mono">${formatINR(bill.taxable)}</span></div>
+            <div class="flex justify-between text-slate-600"><span>CGST (${halfGst}%)</span><span class="font-mono">${formatINR(bill.cgst)}</span></div>
+            <div class="flex justify-between text-slate-600 pb-1.5 border-b border-slate-200"><span>SGST (${halfGst}%)</span><span class="font-mono">${formatINR(bill.sgst)}</span></div>
+            <div class="flex justify-between text-sm font-extrabold text-slate-900 pt-1"><span>Grand Total</span><span class="font-mono text-emerald-700">${formatINR(bill.total)}</span></div>
+          </div>
+        </div>
+
+        ${showActionBar ? `
+          <div class="mt-4 pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
+            <button type="button" onclick="document.getElementById('latest-invoice-card').classList.add('hidden')"
+              class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">Close</button>
+            <button type="button" onclick="printInvoiceById(${jsArg(bill.billId)})"
+              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="8" /></svg>
+              Print Tax Invoice
+            </button>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  function printInvoiceById(billId) {
+    const bill = state.bills.find(b => b.billId === billId);
+    if (!bill) return;
+    document.getElementById('print-invoice-container').innerHTML = buildTaxInvoiceHtml(bill, false);
+    document.title = `${bill.billId} - ${STORE_INFO.name}`;
+    window.print();
+  }
+
+  function completeSale() {
+    if (!getPermissions().canBill) {
+      showToast('Billing checkout is disabled for Technician role.', 'error');
+      return;
+    }
+
+    hideInlineMessage('bill-inline-msg');
+    if (!cart.length) {
+      showInlineMessage('bill-inline-msg', 'error', 'Add at least one item to the bill before completing the sale.');
+      return;
+    }
+
+    const customer = document.getElementById('cust-name').value.trim() || 'Walk-in Customer';
+    const phone = document.getElementById('cust-phone').value.trim();
+    if (phone && !PHONE_RE.test(phone)) {
+      showInlineMessage('bill-inline-msg', 'error', 'Enter a valid 10-digit mobile number or leave it blank.');
+      return;
+    }
+
+    const totals = computeBillTotals();
+    const dateStr = todayLocal();
+    const billId = nextBillId(dateStr);
+    const payment = document.getElementById('bill-payment').value;
+
+    // Atomic Stock & IMEI Deduction
+    for (const item of cart) {
+      const prod = state.products.find(p => p.id === item.prodId);
+      if (!prod || prod.qty < item.qty || (item.imei && !prod.imeis.includes(item.imei))) {
+        showInlineMessage('bill-inline-msg', 'error', `Stock changed for ${item.name}. Please review cart.`);
+        return;
+      }
+    }
+
+    for (const item of cart) {
+      const prod = state.products.find(p => p.id === item.prodId);
+      prod.qty -= item.qty;
+      if (item.imei) {
+        prod.imeis = prod.imeis.filter(im => im !== item.imei);
+        state.soldImeis[item.imei] = {
+          product: prod.name,
+          billId,
+          customer,
+          saleDate: dateStr,
+          warrantyMonths: prod.warrantyMonths
+        };
+      }
+    }
+
+    const billRecord = {
+      billId,
+      date: dateStr,
+      customer,
+      phone: phone || '—',
+      payment,
+      items: cart.map(i => ({ ...i })),
+      ...totals
+    };
+
+    state.bills.unshift(billRecord);
+    saveState();
+
+    // Show Printable Tax Invoice Card
+    const card = document.getElementById('latest-invoice-card');
+    card.innerHTML = buildTaxInvoiceHtml(billRecord, true);
+    card.classList.remove('hidden');
+
+    cart = [];
+    document.getElementById('bill-discount').value = 0;
+    document.getElementById('cust-name').value = 'Walk-in Customer';
+    document.getElementById('cust-phone').value = '';
+    renderAll();
+    showToast(`Invoice ${billId} generated (${formatINR(billRecord.total)}) & stock deducted.`, 'success');
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 11. TAB 3: KPIs, WARRANTY, REPAIRS, INVOICES & BACKUP
+  // ─────────────────────────────────────────────────────────
+  function renderKPIs() {
+    const salesRev = state.bills.reduce((sum, b) => sum + (Number(b.total) || 0), 0);
+    const completedRepairRev = state.repairs
+      .filter(r => r.status === 'Delivered' || r.status === 'Completed')
+      .reduce((sum, r) => sum + (Number(r.charge) || 0), 0);
+    const totalRev = salesRev + completedRepairRev;
+
+    // Correctly flags both low stock AND out-of-stock (qty <= lowLimit, including qty === 0)
+    const alertItems = state.products.filter(p => p.qty <= p.lowLimit);
+    const outCount = alertItems.filter(p => p.qty === 0).length;
+    const lowCount = alertItems.length - outCount;
+
+    const activeRepairs = state.repairs.filter(r => r.status !== 'Delivered' && r.status !== 'Completed');
+
+    document.getElementById('kpi-total-rev').textContent = formatINR(totalRev);
+    document.getElementById('kpi-rev-breakdown').textContent = `Sales: ${formatINR(salesRev)} · Repairs: ${formatINR(completedRepairRev)}`;
+    document.getElementById('kpi-total-bills').textContent = state.bills.length;
+    document.getElementById('kpi-low-stock').textContent = alertItems.length;
+    document.getElementById('kpi-stock-sub').textContent = `${outCount} out of stock · ${lowCount} low stock`;
+    document.getElementById('kpi-active-repairs').textContent = activeRepairs.length;
+    document.getElementById('kpi-repairs-sub').textContent = `${state.repairs.length - activeRepairs.length} delivered total`;
+  }
+
+  function renderSampleImeiChips() {
+    const container = document.getElementById('sample-imei-chips');
+    const imeis = Object.keys(state.soldImeis || {}).slice(0, 4);
+    container.innerHTML = imeis.map(im => `
+      <button type="button" onclick="quickVerifyImei(${jsArg(im)})"
+        class="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors">
+        ${escHtml(im)}
+      </button>
+    `).join('');
+  }
+
+  function quickVerifyImei(imei) {
+    document.getElementById('warranty-imei-input').value = imei;
+    verifyWarranty();
+  }
+
+  function verifyWarranty() {
+    const out = document.getElementById('warranty-result-card');
+    const imei = document.getElementById('warranty-imei-input').value.replace(/[\s-]/g, '');
+    const show = (cls, html) => { out.className = `mt-4 p-4 rounded-xl border text-xs ${cls}`; out.innerHTML = html; };
+    const red = 'bg-rose-50 border-rose-200 text-rose-800';
+    if (!IMEI_RE.test(imei)) return show(red + ' font-semibold', 'Enter a valid 15-digit IMEI number to check warranty status.');
+
+    const rec = state.soldImeis[imei];
+    if (!rec) {
+      const inStock = state.products.some(p => p.imeis.includes(imei));
+      return inStock
+        ? show('bg-amber-50 border-amber-200 text-amber-800', `<strong>In stock, not sold yet:</strong> IMEI <code class="font-mono">${escHtml(imei)}</code> is in store inventory. Warranty starts on the invoice date.`)
+        : show(red, `<strong>No sold record found:</strong> IMEI <code class="font-mono">${escHtml(imei)}</code> has not been billed through Apex Mobile Hub.`);
+    }
+
+    const expiry = addMonths(parseLocalDate(rec.saleDate), rec.warrantyMonths ?? 12);
+    const daysLeft = Math.round((expiry - parseLocalDate(todayLocal())) / 864e5);
+    const active = daysLeft >= 0; // valid through the end of the expiry date
+    const f = (label, v, cls = '') => `<div><span class="text-slate-500 block text-[10px] uppercase font-bold">${label}</span><span class="${cls}">${escHtml(v)}</span></div>`;
+    show(active ? 'bg-emerald-50/70 border-emerald-200' : 'bg-rose-50/70 border-rose-200', `
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div class="font-bold text-sm text-slate-900">${escHtml(rec.product)}</div>
+        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${active ? 'bg-emerald-600' : 'bg-rose-600'} text-white">${active ? 'Warranty active' : 'Warranty expired'}</span>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-slate-700">
+        ${f('Invoice', rec.billId, 'font-mono font-semibold')}${f('Customer', rec.customer, 'font-semibold')}${f('Sale date', rec.saleDate, 'font-mono')}
+        ${f('Valid until', todayLocal(expiry), 'font-mono font-bold ' + (active ? 'text-emerald-700' : 'text-rose-700'))}
+        ${f(active ? 'Days left' : 'Expired', active ? String(daysLeft) : Math.abs(daysLeft) + ' days ago', 'font-mono')}
+      </div>`);
+  }
+
+  // Repair Job Lifecycle
+  const REPAIR_FLOW = ['Received', 'In Progress', 'Ready', 'Delivered'];
+
+  function createRepairJob() {
+    if (!getPermissions().canManageRepairs) {
+      showToast('Sales role cannot log or modify repair jobs.', 'error');
+      return;
+    }
+
+    const customer = document.getElementById('rep-cust').value.trim();
+    const phone = document.getElementById('rep-phone').value.trim();
+    const device = document.getElementById('rep-device').value.trim();
+    const issue = document.getElementById('rep-issue').value.trim();
+    const charge = Number(document.getElementById('rep-charge').value);
+
+    if (!customer || !device || !issue) {
+      showInlineMessage('repair-form-msg', 'error', 'Please fill in Customer Name, Device & IMEI, and Issue Description.');
+      return;
+    }
+    if (phone && !PHONE_RE.test(phone)) {
+      showInlineMessage('repair-form-msg', 'error', 'Enter a valid 10-digit customer mobile number.');
+      return;
+    }
+    if (Number.isNaN(charge) || charge < 0) {
+      showInlineMessage('repair-form-msg', 'error', 'Repair charge must be ₹0 or greater.');
+      return;
+    }
+
+    const id = nextRepairId();
+    state.repairs.unshift({
+      id,
+      customer,
+      phone: phone || '—',
+      device,
+      issue,
+      charge,
+      status: 'Received',
+      date: todayLocal()
+    });
+
+    saveState();
+    ['rep-cust', 'rep-phone', 'rep-device', 'rep-issue'].forEach(el => document.getElementById(el).value = '');
+    document.getElementById('rep-charge').value = '1800';
+    hideInlineMessage('repair-form-msg');
+    renderAll();
+    showToast(`Repair job ${id} logged for ${customer}.`, 'success');
+  }
+
+  function advanceRepairStatus(index) {
+    if (!getPermissions().canManageRepairs) return;
+    const job = state.repairs[index];
+    if (!job) return;
+    const currIdx = REPAIR_FLOW.indexOf(job.status);
+    if (currIdx >= 0 && currIdx < REPAIR_FLOW.length - 1) {
+      job.status = REPAIR_FLOW[currIdx + 1];
+      saveState();
+      renderAll();
+      showToast(`${job.id} updated to "${job.status}".`, 'success');
+    }
+  }
+
+  function getRepairStatusPill(status) {
+    const map = {
+      'Received': 'bg-slate-100 text-slate-700 border-slate-200',
+      'In Progress': 'bg-amber-50 text-amber-800 border-amber-200',
+      'Ready': 'bg-indigo-50 text-indigo-700 border-indigo-200',
+      'Delivered': 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    };
+    return `<span class="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold border ${map[status] || map.Received}">${escHtml(status)}</span>`;
+  }
+
+  function renderRepairsTable() {
+    const tbody = document.getElementById('repairs-tbody');
+    const canManage = getPermissions().canManageRepairs;
+
+    if (!state.repairs.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-slate-400">No repair jobs logged yet.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = state.repairs.map((r, idx) => {
+      const currIdx = REPAIR_FLOW.indexOf(r.status);
+      const nextStatus = currIdx >= 0 && currIdx < REPAIR_FLOW.length - 1 ? REPAIR_FLOW[currIdx + 1] : null;
+
+      return `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2.5 px-3 font-mono font-bold text-slate-800 whitespace-nowrap">${escHtml(r.id)}</td>
+          <td class="py-2.5 px-3">
+            <div class="font-semibold text-slate-900">${escHtml(r.customer)}</div>
+            <div class="text-[11px] text-slate-500">${escHtml(r.device)}</div>
+          </td>
+          <td class="py-2.5 px-3 text-slate-700">${escHtml(r.issue)}</td>
+          <td class="py-2.5 px-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap">${formatINR(r.charge)}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap">${getRepairStatusPill(r.status)}</td>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap">
+            ${nextStatus && canManage ? `
+              <button type="button" onclick="advanceRepairStatus(${idx})"
+                class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-600 hover:text-white transition-colors">
+                → ${escHtml(nextStatus)}
+              </button>
+            ` : `<span class="text-[11px] text-slate-400">${nextStatus ? 'Locked' : 'Closed'}</span>`}
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  // Recent Tax Invoices Report + Modal Preview
+  function renderBillsReport() {
+    const q = (document.getElementById('invoice-search')?.value || '').trim().toLowerCase();
+    const tbody = document.getElementById('bills-report-tbody');
+
+    const filtered = state.bills.filter(b => {
+      if (!q) return true;
+      return (
+        b.billId.toLowerCase().includes(q) ||
+        b.customer.toLowerCase().includes(q) ||
+        (b.phone || '').toLowerCase().includes(q) ||
+        b.payment.toLowerCase().includes(q) ||
+        b.items.some(i => (i.imei || '').toLowerCase().includes(q))
+      );
+    });
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="4" class="py-6 text-center text-slate-400">No matching invoices found.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(b => `
+      <tr class="hover:bg-slate-50">
+        <td class="py-2.5 px-3">
+          <div class="font-mono font-bold text-indigo-700">${escHtml(b.billId)}</div>
+          <div class="text-[10px] text-slate-400">${escHtml(b.date)} · ${escHtml(b.payment)}</div>
+        </td>
+        <td class="py-2.5 px-3">
+          <div class="font-semibold text-slate-900">${escHtml(b.customer)}</div>
+          <div class="text-[10px] text-slate-500">${b.items.length} item(s)</div>
+        </td>
+        <td class="py-2.5 px-3 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">${formatINR(b.total)}</td>
+        <td class="py-2.5 px-3 text-right whitespace-nowrap">
+          <button type="button" onclick="openInvoiceModal(${jsArg(b.billId)})"
+            class="px-2.5 py-1 rounded-md text-[11px] font-semibold border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:text-indigo-700 transition-colors">
+            View / Print
+          </button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  function openInvoiceModal(billId) {
+    const bill = state.bills.find(b => b.billId === billId);
+    if (!bill) return;
+    document.getElementById('invoice-modal-body').innerHTML = buildTaxInvoiceHtml(bill, false);
+    document.getElementById('modal-print-invoice-btn').onclick = () => printInvoiceById(billId);
+    openModal('invoice-modal');
+  }
+
+  // Backup, Restore & Reset Demo Data
+  function exportJsonBackup() {
+    if (!getPermissions().canBackup) {
+      showToast('Permission denied: Backup export requires Admin or Manager role.', 'error');
+      return;
+    }
+    const payload = {
+      app: 'Apex Mobile Hub POS',
+      schemaVersion: STORAGE_KEY,
+      exportedAt: new Date().toISOString(),
+      data: state
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `apex_mobile_hub_backup_${todayLocal()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('JSON backup downloaded successfully.', 'success');
+  }
+
+  function triggerRestoreInput() {
+    if (!getPermissions().canRestore) {
+      showToast('Restoring JSON backups is restricted to Administrator.', 'error');
+      return;
+    }
+    document.getElementById('restore-file-input').click();
+  }
+
+  function handleRestoreFile(event) {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        const restored = parsed.data ? parsed.data : parsed;
+        if (!restored || !Array.isArray(restored.products) || !Array.isArray(restored.bills) || !Array.isArray(restored.repairs)) {
+          throw new Error('Invalid backup structure');
+        }
+        state = normalizeState({ ...restored, role: state.role });
+        cart = [];
+        saveState();
+        renderAll();
+        showToast(`Restored ${state.products.length} products and ${state.bills.length} invoices from backup.`, 'success');
+      } catch (err) {
+        showToast('Invalid JSON backup file. Could not restore state.', 'error');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function openResetModal() {
+    if (!getPermissions().canReset) {
+      showToast('Resetting demo data requires Administrator privileges.', 'error');
+      return;
+    }
+    openModal('reset-confirm-modal');
+  }
+
+  function confirmResetDemoData() {
+    state = getDefaultState();
+    cart = [];
+    saveState();
+    closeModal('reset-confirm-modal');
+    document.getElementById('latest-invoice-card').classList.add('hidden');
+    document.getElementById('warranty-result-card').classList.add('hidden');
+    applyRoleUI();
+    renderAll();
+    showToast('Demo data restored to fresh Apex Mobile Hub seed.', 'info');
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 12. MASTER RENDER & BOOTSTRAP
+  // ─────────────────────────────────────────────────────────
+  function renderAll() {
+    applyRoleUI();
+    renderChecklist();
+    renderInventory();
+    renderCart();
+    renderKPIs();
+    renderSampleImeiChips();
+    renderRepairsTable();
+    renderBillsReport();
+  }
+
+  const BASE_TITLE = document.title;
+
+  // Failed product images fall back to a clean placeholder (no inline JS needed).
+  document.addEventListener('error', ev => {
+    const el = ev.target;
+    if (el && el.tagName === 'IMG' && el.dataset.fb) handleImgError(el, el.dataset.fb, false);
+  }, true);
+
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach(m => closeModal(m.id));
+  });
+
+  window.addEventListener('afterprint', () => {
+    document.getElementById('print-invoice-container').innerHTML = '';
+    document.title = BASE_TITLE;
+  });
+
+  const tabFromHash = () => (Object.entries(TAB_KEYS).find(([, key]) => '#' + key === location.hash) || [])[0] || null;
+  window.addEventListener('hashchange', () => {
+    const id = tabFromHash();
+    if (id && id !== activeTabId) switchTab(id, false);
+  });
+
+  window.addEventListener('DOMContentLoaded', () => {
+    // Accessibility wiring
+    document.querySelector('nav > div')?.setAttribute('role', 'tablist');
+    document.querySelectorAll('.nav-tab-btn').forEach(b => { b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', b.id.replace('nav-', '')); });
+    document.querySelectorAll('.tab-panel').forEach(p => p.setAttribute('role', 'tabpanel'));
+    document.getElementById('toast-container').setAttribute('role', 'status');
+    document.querySelectorAll('.modal-backdrop').forEach(m => {
+      m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
+      const h = m.querySelector('h2, h3, h4');
+      if (h) { h.id = h.id || m.id + '-title'; m.setAttribute('aria-labelledby', h.id); }
+    });
+    document.querySelectorAll('label:not([for])').forEach(l => {
+      const c = l.nextElementSibling;
+      if (c && c.id && /^(INPUT|SELECT|TEXTAREA)$/.test(c.tagName)) l.htmlFor = c.id;
+    });
+
+    // Mobile-friendly numeric entry
+    ['cust-phone', 'rep-phone'].forEach(id => {
+      const el = document.getElementById(id);
+      el.inputMode = 'numeric'; el.autocomplete = 'off';
+      el.addEventListener('input', () => { el.value = el.value.replace(/\D/g, '').slice(0, 10); });
+    });
+    const w = document.getElementById('warranty-imei-input');
+    w.inputMode = 'numeric'; w.autocomplete = 'off';
+    w.addEventListener('keydown', e => { if (e.key === 'Enter') verifyWarranty(); });
+
+    selectArchNode('client', document.querySelector('.arch-node'));
+    renderAll();
+    switchTab(tabFromHash() || 'tab-deploy', false);
+  });
+
+</script>
+</body>
+</html>
